@@ -1,0 +1,383 @@
+import Foundation
+import CoreLocation
+
+struct HourlyForecast: Identifiable {
+    var id: Date { time }
+    var time: Date
+    var temperature: Double             // Celsius
+    var conditionCode: Int
+    var conditionIcon: String
+    var precipitationProbability: Int    // %
+}
+
+struct DailyForecast: Identifiable {
+    var id: Date { date }
+    var date: Date
+    var tempMax: Double                 // Celsius
+    var tempMin: Double                 // Celsius
+    var conditionCode: Int
+    var conditionIcon: String
+    var precipitationProbability: Int    // %
+}
+
+struct WeatherData {
+    var temperature: Double = 0         // Celsius
+    var feelsLike: Double = 0           // Celsius
+    var humidity: Int = 0               // %
+    var windSpeed: Double = 0           // km/h
+    var conditionCode: Int = 0          // WMO weather code
+    var conditionText: String = ""
+    var conditionIcon: String = ""      // SF Symbol name
+    var locationName: String = ""
+    var isAvailable: Bool = false
+    var hourly: [HourlyForecast] = []
+    var daily: [DailyForecast] = []
+    var uvIndex: Double = 0
+    var visibility: Double = 0          // km
+    var pressure: Double = 0            // hPa
+    var dewPoint: Double = 0            // Celsius
+    var sunrise: Date?
+    var sunset: Date?
+}
+
+class WeatherService: NSObject, ObservableObject, CLLocationManagerDelegate {
+    @Published var weather = WeatherData()
+    @Published var locationStatus: String = ""
+
+    private let locationManager = CLLocationManager()
+    private var lastLocation: CLLocation?
+    private var lastFetch: Date?
+    private let fetchInterval: TimeInterval = 600 // 10 minutes
+    private var settings: SettingsManager?
+
+    // Cached location keys
+    private static let cachedLatKey = "weatherCachedLat"
+    private static let cachedLonKey = "weatherCachedLon"
+    private static let cachedCityKey = "weatherCachedCity"
+
+    override init() {
+        super.init()
+        locationManager.delegate = self
+        locationManager.desiredAccuracy = kCLLocationAccuracyHundredMeters
+    }
+
+    func startMonitoring(settings: SettingsManager? = nil) {
+        self.settings = settings
+
+        // Manual city takes priority over everything
+        if let city = settings?.weatherCity, !city.isEmpty {
+            geocodeAndFetch(city: city)
+            return
+        }
+
+        // Immediately fetch from cached location so weather is available on launch
+        let defaults = UserDefaults.standard
+        let cachedLat = defaults.double(forKey: Self.cachedLatKey)
+        let cachedLon = defaults.double(forKey: Self.cachedLonKey)
+        if cachedLat != 0 || cachedLon != 0 {
+            weather.locationName = defaults.string(forKey: Self.cachedCityKey) ?? ""
+            fetchWeather(lat: cachedLat, lon: cachedLon)
+            // Re-geocode to update location name format (e.g., abbreviated state)
+            reverseGeocode(CLLocation(latitude: cachedLat, longitude: cachedLon))
+        }
+
+        // Try CoreLocation
+        if CLLocationManager.locationServicesEnabled() {
+            let status = locationManager.authorizationStatus
+            if status == .notDetermined {
+                locationManager.requestWhenInUseAuthorization()
+            } else if status == .authorizedAlways || status == .authorized {
+                locationManager.startUpdatingLocation()
+                return
+            }
+        }
+
+        // Last resort: IP-based geolocation
+        fetchLocationByIP()
+    }
+
+    func updateCity(_ city: String) {
+        settings?.weatherCity = city
+        lastFetch = nil
+        if city.isEmpty {
+            // Clear manual override, restart auto location
+            locationManager.startUpdatingLocation()
+        } else {
+            // Stop auto location, use manual city
+            locationManager.stopUpdatingLocation()
+            geocodeAndFetch(city: city)
+        }
+    }
+
+    func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+        let status = manager.authorizationStatus
+        if status == .authorizedAlways || status == .authorized {
+            manager.startUpdatingLocation()
+        } else if status == .denied || status == .restricted {
+            // Fallback to IP geolocation
+            if let city = settings?.weatherCity, !city.isEmpty {
+                geocodeAndFetch(city: city)
+            } else {
+                fetchLocationByIP()
+            }
+        }
+    }
+
+    // MARK: - CLLocationManagerDelegate
+
+    func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+        // Skip if user set a manual city
+        if let city = settings?.weatherCity, !city.isEmpty { return }
+
+        guard let location = locations.last else { return }
+        lastLocation = location
+
+        // Cache location for instant weather on next launch
+        let defaults = UserDefaults.standard
+        defaults.set(location.coordinate.latitude, forKey: Self.cachedLatKey)
+        defaults.set(location.coordinate.longitude, forKey: Self.cachedLonKey)
+
+        // Throttle fetches
+        if let last = lastFetch, Date().timeIntervalSince(last) < fetchInterval { return }
+        lastFetch = Date()
+
+        fetchWeather(lat: location.coordinate.latitude, lon: location.coordinate.longitude)
+        reverseGeocode(location)
+    }
+
+    func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
+        // Location not available — weather stays unavailable
+    }
+
+    // MARK: - Location Fallbacks
+
+    private func geocodeAndFetch(city: String) {
+        CLGeocoder().geocodeAddressString(city) { [weak self] placemarks, _ in
+            guard let place = placemarks?.first,
+                  let coord = place.location?.coordinate else { return }
+            // Build abbreviated display name
+            let displayCity = place.locality ?? city
+            var displayName = displayCity
+            if let state = place.administrativeArea {
+                let abbr = Self.abbreviateState(state, isoCode: place.isoCountryCode)
+                displayName = "\(displayCity), \(abbr)"
+            }
+            DispatchQueue.main.async {
+                self?.weather.locationName = displayName
+                UserDefaults.standard.set(displayName, forKey: Self.cachedCityKey)
+            }
+            self?.fetchWeather(lat: coord.latitude, lon: coord.longitude)
+        }
+    }
+
+    /// Use geojs.io (free, HTTPS, no key) to get approximate location from IP
+    private func fetchLocationByIP() {
+        guard let url = URL(string: "https://get.geojs.io/v1/ip/geo.json") else { return }
+        URLSession.shared.dataTask(with: url) { [weak self] data, _, _ in
+            guard let data = data,
+                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let latStr = json["latitude"] as? String, let lat = Double(latStr),
+                  let lonStr = json["longitude"] as? String, let lon = Double(lonStr) else { return }
+            let city = json["city"] as? String ?? ""
+            let region = json["region"] as? String ?? ""
+            let country = json["country_code"] as? String
+            var displayName = city
+            if !region.isEmpty {
+                let abbr = WeatherService.abbreviateState(region, isoCode: country)
+                displayName = "\(city), \(abbr)"
+            }
+            DispatchQueue.main.async {
+                self?.weather.locationName = displayName
+                UserDefaults.standard.set(displayName, forKey: Self.cachedCityKey)
+            }
+            self?.fetchWeather(lat: lat, lon: lon)
+        }.resume()
+    }
+
+    // MARK: - Open-Meteo API (free, no key)
+
+    private func fetchWeather(lat: Double, lon: Double) {
+        let urlStr = "https://api.open-meteo.com/v1/forecast?latitude=\(lat)&longitude=\(lon)"
+            + "&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m,surface_pressure,uv_index,visibility,dew_point_2m"
+            + "&hourly=temperature_2m,weather_code,precipitation_probability"
+            + "&daily=temperature_2m_max,temperature_2m_min,weather_code,precipitation_probability_max,sunrise,sunset"
+            + "&temperature_unit=celsius&wind_speed_unit=kmh&forecast_days=14&forecast_hours=24"
+        guard let url = URL(string: urlStr) else { return }
+
+        URLSession.shared.dataTask(with: url) { [weak self] data, _, error in
+            guard let data = data, error == nil else { return }
+            guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let current = json["current"] as? [String: Any] else { return }
+
+            let temp = current["temperature_2m"] as? Double ?? 0
+            let feelsLike = current["apparent_temperature"] as? Double ?? 0
+            let humidity = current["relative_humidity_2m"] as? Int ?? 0
+            let windSpeed = current["wind_speed_10m"] as? Double ?? 0
+            let code = current["weather_code"] as? Int ?? 0
+            let pressure = current["surface_pressure"] as? Double ?? 0
+            let uvIndex = current["uv_index"] as? Double ?? 0
+            let visibility = (current["visibility"] as? Double ?? 0) / 1000  // m -> km
+            let dewPoint = current["dew_point_2m"] as? Double ?? 0
+
+            let (text, icon) = Self.describeWeatherCode(code)
+
+            let iso = ISO8601DateFormatter()
+            iso.formatOptions = [.withFullDate, .withDashSeparatorInDate, .withTime, .withColonSeparatorInTime]
+            let dayFmt = ISO8601DateFormatter()
+            dayFmt.formatOptions = [.withFullDate, .withDashSeparatorInDate]
+
+            // Parse hourly
+            var hourly: [HourlyForecast] = []
+            if let h = json["hourly"] as? [String: Any],
+               let times = h["time"] as? [String],
+               let temps = h["temperature_2m"] as? [Double],
+               let codes = h["weather_code"] as? [Int],
+               let precip = h["precipitation_probability"] as? [Int] {
+                for i in 0..<min(times.count, temps.count) {
+                    guard let t = iso.date(from: times[i]) else { continue }
+                    let c = i < codes.count ? codes[i] : 0
+                    let (_, hIcon) = Self.describeWeatherCode(c)
+                    hourly.append(HourlyForecast(
+                        time: t, temperature: temps[i], conditionCode: c,
+                        conditionIcon: hIcon,
+                        precipitationProbability: i < precip.count ? precip[i] : 0
+                    ))
+                }
+            }
+
+            // Parse daily
+            var daily: [DailyForecast] = []
+            if let d = json["daily"] as? [String: Any],
+               let dates = d["time"] as? [String],
+               let maxTemps = d["temperature_2m_max"] as? [Double],
+               let minTemps = d["temperature_2m_min"] as? [Double],
+               let codes = d["weather_code"] as? [Int],
+               let precip = d["precipitation_probability_max"] as? [Int] {
+                let sunrises = d["sunrise"] as? [String] ?? []
+                let sunsets = d["sunset"] as? [String] ?? []
+                for i in 0..<min(dates.count, maxTemps.count) {
+                    guard let dt = dayFmt.date(from: dates[i]) else { continue }
+                    let c = i < codes.count ? codes[i] : 0
+                    let (_, dIcon) = Self.describeWeatherCode(c)
+                    daily.append(DailyForecast(
+                        date: dt, tempMax: maxTemps[i], tempMin: minTemps[i],
+                        conditionCode: c, conditionIcon: dIcon,
+                        precipitationProbability: i < precip.count ? precip[i] : 0
+                    ))
+                    // Grab today's sunrise/sunset
+                    if i == 0 {
+                        let sr = i < sunrises.count ? iso.date(from: sunrises[i]) : nil
+                        let ss = i < sunsets.count ? iso.date(from: sunsets[i]) : nil
+                        DispatchQueue.main.async {
+                            self?.weather.sunrise = sr
+                            self?.weather.sunset = ss
+                        }
+                    }
+                }
+            }
+
+            DispatchQueue.main.async {
+                let locName = self?.weather.locationName ?? ""
+                self?.weather = WeatherData(
+                    temperature: temp,
+                    feelsLike: feelsLike,
+                    humidity: humidity,
+                    windSpeed: windSpeed,
+                    conditionCode: code,
+                    conditionText: text,
+                    conditionIcon: icon,
+                    locationName: locName,
+                    isAvailable: true,
+                    hourly: hourly,
+                    daily: daily,
+                    uvIndex: uvIndex,
+                    visibility: visibility,
+                    pressure: pressure,
+                    dewPoint: dewPoint,
+                    sunrise: self?.weather.sunrise,
+                    sunset: self?.weather.sunset
+                )
+            }
+        }.resume()
+    }
+
+    private func reverseGeocode(_ location: CLLocation) {
+        CLGeocoder().reverseGeocodeLocation(location) { [weak self] placemarks, _ in
+            guard let place = placemarks?.first else { return }
+            let city = place.locality
+                ?? place.subLocality
+                ?? place.subAdministrativeArea
+                ?? place.name
+                ?? ""
+            guard !city.isEmpty else { return }
+
+            // Build "City, ST" format with abbreviated state/region
+            var displayName = city
+            if let state = place.administrativeArea {
+                let abbr = Self.abbreviateState(state, isoCode: place.isoCountryCode)
+                displayName = "\(city), \(abbr)"
+            }
+
+            DispatchQueue.main.async {
+                self?.weather.locationName = displayName
+                UserDefaults.standard.set(displayName, forKey: Self.cachedCityKey)
+            }
+        }
+    }
+
+    /// Abbreviate a state/region name. Uses known US/JP abbreviations, falls back to first 2 chars.
+    private static func abbreviateState(_ state: String, isoCode: String?) -> String {
+        // US state abbreviations
+        let usStates: [String: String] = [
+            "Alabama": "AL", "Alaska": "AK", "Arizona": "AZ", "Arkansas": "AR",
+            "California": "CA", "Colorado": "CO", "Connecticut": "CT", "Delaware": "DE",
+            "Florida": "FL", "Georgia": "GA", "Hawaii": "HI", "Idaho": "ID",
+            "Illinois": "IL", "Indiana": "IN", "Iowa": "IA", "Kansas": "KS",
+            "Kentucky": "KY", "Louisiana": "LA", "Maine": "ME", "Maryland": "MD",
+            "Massachusetts": "MA", "Michigan": "MI", "Minnesota": "MN", "Mississippi": "MS",
+            "Missouri": "MO", "Montana": "MT", "Nebraska": "NE", "Nevada": "NV",
+            "New Hampshire": "NH", "New Jersey": "NJ", "New Mexico": "NM", "New York": "NY",
+            "North Carolina": "NC", "North Dakota": "ND", "Ohio": "OH", "Oklahoma": "OK",
+            "Oregon": "OR", "Pennsylvania": "PA", "Rhode Island": "RI", "South Carolina": "SC",
+            "South Dakota": "SD", "Tennessee": "TN", "Texas": "TX", "Utah": "UT",
+            "Vermont": "VT", "Virginia": "VA", "Washington": "WA", "West Virginia": "WV",
+            "Wisconsin": "WI", "Wyoming": "WY", "District of Columbia": "DC",
+        ]
+        if let abbr = usStates[state] { return abbr }
+        // If already short (2-3 chars), use as-is (e.g. "WA", "NSW")
+        if state.count <= 3 { return state }
+        // For other countries, use first word abbreviation or truncate
+        return String(state.prefix(2)).uppercased()
+    }
+
+    // MARK: - WMO Weather Code mapping
+
+    static func describeWeatherCode(_ code: Int) -> (text: String, icon: String) {
+        switch code {
+        case 0:         return ("Clear", "sun.max.fill")
+        case 1:         return ("Mostly Clear", "sun.min.fill")
+        case 2:         return ("Partly Cloudy", "cloud.sun.fill")
+        case 3:         return ("Overcast", "cloud.fill")
+        case 45, 48:    return ("Fog", "cloud.fog.fill")
+        case 51:        return ("Light Drizzle", "cloud.drizzle.fill")
+        case 53:        return ("Drizzle", "cloud.drizzle.fill")
+        case 55:        return ("Heavy Drizzle", "cloud.drizzle.fill")
+        case 56, 57:    return ("Freezing Drizzle", "cloud.sleet.fill")
+        case 61:        return ("Light Rain", "cloud.rain.fill")
+        case 63:        return ("Rain", "cloud.rain.fill")
+        case 65:        return ("Heavy Rain", "cloud.heavyrain.fill")
+        case 66, 67:    return ("Freezing Rain", "cloud.sleet.fill")
+        case 71:        return ("Light Snow", "cloud.snow.fill")
+        case 73:        return ("Snow", "cloud.snow.fill")
+        case 75:        return ("Heavy Snow", "cloud.snow.fill")
+        case 77:        return ("Snow Grains", "cloud.snow.fill")
+        case 80:        return ("Light Showers", "cloud.rain.fill")
+        case 81:        return ("Showers", "cloud.rain.fill")
+        case 82:        return ("Heavy Showers", "cloud.heavyrain.fill")
+        case 85, 86:    return ("Snow Showers", "cloud.snow.fill")
+        case 95:        return ("Thunderstorm", "cloud.bolt.fill")
+        case 96, 99:    return ("Thunderstorm + Hail", "cloud.bolt.rain.fill")
+        default:        return ("Unknown", "questionmark.circle")
+        }
+    }
+}

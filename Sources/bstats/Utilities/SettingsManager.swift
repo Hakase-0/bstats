@@ -1,0 +1,375 @@
+import Foundation
+import SwiftUI
+
+enum MenuBarDisplayMode: String, Codable {
+    case temperature
+    case cpuUsage
+    case memory
+    case network
+    case cpuMemory
+    case cpuNetwork
+    case memoryNetwork
+    case cpuMemoryNetwork
+    case compact
+    case iconOnly
+}
+
+enum TemperatureUnit: String, Codable {
+    case celsius
+    case fahrenheit
+}
+
+enum TimeFormat: String, Codable {
+    case twelveHour
+    case twentyFourHour
+}
+
+enum WindSpeedUnit: String, Codable, CaseIterable {
+    case kmh, mph, ms, knots
+
+    var displayName: String {
+        switch self {
+        case .kmh:   return "km/h"
+        case .mph:   return "mph"
+        case .ms:    return "m/s"
+        case .knots: return "kts"
+        }
+    }
+
+    func format(_ kmh: Double) -> String {
+        let v: Double
+        switch self {
+        case .kmh:   v = kmh
+        case .mph:   v = kmh * 0.621371
+        case .ms:    v = kmh / 3.6
+        case .knots: v = kmh * 0.539957
+        }
+        return String(format: "%.0f %@", v, displayName)
+    }
+}
+
+enum PressureUnit: String, Codable, CaseIterable {
+    case hPa, mmHg, inHg
+
+    var displayName: String {
+        switch self {
+        case .hPa:  return "hPa"
+        case .mmHg: return "mmHg"
+        case .inHg: return "inHg"
+        }
+    }
+
+    func format(_ hPa: Double) -> String {
+        switch self {
+        case .hPa:  return String(format: "%.0f hPa", hPa)
+        case .mmHg: return String(format: "%.0f mmHg", hPa * 0.750062)
+        case .inHg: return String(format: "%.2f inHg", hPa * 0.02953)
+        }
+    }
+}
+
+enum VisibilityUnit: String, Codable, CaseIterable {
+    case km, mi
+
+    var displayName: String {
+        switch self {
+        case .km: return "km"
+        case .mi: return "mi"
+        }
+    }
+
+    func format(_ km: Double) -> String {
+        switch self {
+        case .km: return String(format: "%.1f km", km)
+        case .mi: return String(format: "%.1f mi", km * 0.621371)
+        }
+    }
+}
+
+enum MenuBarTextColor: String, Codable, CaseIterable {
+    case system
+    case white
+    case black
+    case blue
+    case green
+    case orange
+    case red
+    case purple
+    case cyan
+    case yellow
+
+    var displayName: String {
+        switch self {
+        case .system: return "System Default"
+        case .white: return "White"
+        case .black: return "Black"
+        case .blue: return "Blue"
+        case .green: return "Green"
+        case .orange: return "Orange"
+        case .red: return "Red"
+        case .purple: return "Purple"
+        case .cyan: return "Cyan"
+        case .yellow: return "Yellow"
+        }
+    }
+
+    var nsColor: NSColor {
+        switch self {
+        case .system: return .labelColor
+        case .white: return .white
+        case .black: return .black
+        case .blue: return .systemBlue
+        case .green: return .systemGreen
+        case .orange: return .systemOrange
+        case .red: return .systemRed
+        case .purple: return .systemPurple
+        case .cyan: return .systemCyan
+        case .yellow: return .systemYellow
+        }
+    }
+}
+
+enum GraphBackground: String, Codable, CaseIterable {
+    case defaultBg
+    case dark
+    case light
+    case black
+    case navy
+    case charcoal
+    case transparent
+
+    var displayName: String {
+        switch self {
+        case .defaultBg: return "Default"
+        case .dark: return "Dark Gray"
+        case .light: return "Light Gray"
+        case .black: return "Black"
+        case .navy: return "Navy"
+        case .charcoal: return "Charcoal"
+        case .transparent: return "Transparent"
+        }
+    }
+
+    var color: Color {
+        switch self {
+        case .defaultBg: return Color.gray.opacity(0.1)
+        case .dark: return Color(white: 0.15)
+        case .light: return Color(white: 0.9)
+        case .black: return Color.black
+        case .navy: return Color(red: 0.05, green: 0.05, blue: 0.2)
+        case .charcoal: return Color(red: 0.15, green: 0.15, blue: 0.15)
+        case .transparent: return Color.clear
+        }
+    }
+
+    var nsColor: NSColor {
+        switch self {
+        case .defaultBg: return NSColor.gray.withAlphaComponent(0.1)
+        case .dark: return NSColor(white: 0.15, alpha: 1)
+        case .light: return NSColor(white: 0.9, alpha: 1)
+        case .black: return NSColor.black
+        case .navy: return NSColor(red: 0.05, green: 0.05, blue: 0.2, alpha: 1)
+        case .charcoal: return NSColor(red: 0.15, green: 0.15, blue: 0.15, alpha: 1)
+        case .transparent: return NSColor.clear
+        }
+    }
+}
+
+class SettingsManager: ObservableObject {
+    @AppStorage("closeOnClickOutside") var closeOnClickOutside: Bool = true
+    @AppStorage("updateInterval") var updateInterval: TimeInterval = 2.0
+    @AppStorage("launchAtLogin") var launchAtLogin: Bool = false
+    @AppStorage("showMLXTab") var showMLXTab: Bool = true
+    @AppStorage("temperatureUnit") var temperatureUnit: TemperatureUnit = .celsius
+    @AppStorage("timeFormat") var timeFormat: TimeFormat = .twentyFourHour
+    @AppStorage("menuBarTextColor") var menuBarTextColor: MenuBarTextColor = .system
+    @AppStorage("menuBarFontSize") var menuBarFontSize: Double = 0  // 0 = system default
+    @AppStorage("menuBarFontName") var menuBarFontName: String = "" // empty = system default
+    @AppStorage("graphBackground") var graphBackground: GraphBackground = .defaultBg
+    @AppStorage("themePreset") var themePreset: ThemePreset = .purple
+    @AppStorage("useSecondaryColors") var useSecondaryColors: Bool = true
+
+    // Custom theme hex colors
+    @AppStorage("customAccent")    var customAccent: String = "9966FF"
+    @AppStorage("customSecondary") var customSecondary: String = "7788FF"
+    @AppStorage("customTertiary")  var customTertiary: String = "BB77DD"
+    @AppStorage("customWarning")   var customWarning: String = "F2B233"
+    @AppStorage("customDanger")    var customDanger: String = "F26666"
+    @AppStorage("customMuted")     var customMuted: String = "8080A6"
+
+    /// The active color theme. Use `settings.theme.accent`, etc. in views.
+    var theme: ColorTheme {
+        if themePreset == .custom {
+            return ColorTheme(
+                accent:         Color(hex: customAccent),
+                secondary:      Color(hex: customSecondary),
+                tertiary:       Color(hex: customTertiary),
+                success:        Color(hex: customAccent),  // no green — use accent
+                warning:        Color(hex: customWarning),
+                danger:         Color(hex: customDanger),
+                muted:          Color(hex: customMuted),
+                backgroundTint: Color(hex: customAccent).opacity(0.04)
+            )
+        }
+        return themePreset.theme
+    }
+
+    /// Returns secondary color or accent if secondary colors are disabled.
+    var effectiveSecondary: Color {
+        useSecondaryColors ? theme.secondary : theme.accent
+    }
+
+    /// Returns tertiary color or accent if secondary colors are disabled.
+    var effectiveTertiary: Color {
+        useSecondaryColors ? theme.tertiary : theme.accent
+    }
+
+    // Menu bar segments — ordered list of widgets to display
+    @AppStorage("menuBarSegmentsJSON") private var menuBarSegmentsJSON: String = ""
+
+    var menuBarSegments: [MenuBarSegment] {
+        get {
+            guard let data = menuBarSegmentsJSON.data(using: .utf8),
+                  let segments = try? JSONDecoder().decode([MenuBarSegment].self, from: data),
+                  !segments.isEmpty else {
+                return Self.defaultSegments
+            }
+            return segments
+        }
+        set {
+            if let data = try? JSONEncoder().encode(newValue),
+               let json = String(data: data, encoding: .utf8) {
+                menuBarSegmentsJSON = json
+                objectWillChange.send()
+            }
+        }
+    }
+
+    static let defaultSegments: [MenuBarSegment] = [
+        MenuBarSegment(widgetType: .cpu, showSparkline: true)
+    ]
+
+    // MARK: - Overview Widget Visibility
+    // Bars (progress bars with labels)
+    @AppStorage("showCPUBar") var showCPUBar: Bool = true
+    @AppStorage("showGPUBar") var showGPUBar: Bool = true
+    @AppStorage("showMemoryBar") var showMemoryBar: Bool = true
+    @AppStorage("showDiskBar") var showDiskBar: Bool = true
+    @AppStorage("showBatteryBar") var showBatteryBar: Bool = true
+    @AppStorage("showFans") var showFans: Bool = true
+
+    // Graphs (sparkline histories)
+    @AppStorage("showCPUGraph") var showCPUGraph: Bool = true
+    @AppStorage("showGPUGraph") var showGPUGraph: Bool = false
+    @AppStorage("showMemoryGraph") var showMemoryGraph: Bool = false
+    @AppStorage("showNetworkGraph") var showNetworkGraph: Bool = false
+
+    // Other sections
+    @AppStorage("showWeather") var showWeather: Bool = true
+    @AppStorage("showThermalPressure") var showThermalPressure: Bool = true
+    @AppStorage("showMLXIndicator") var showMLXIndicator: Bool = true
+
+    // MARK: - Tab Visibility
+    @AppStorage("visibleTabsJSON") var visibleTabsJSON: String = ""
+
+    func isTabVisible(_ tab: PopoverTab) -> Bool {
+        let visible = loadVisibleTabs()
+        return visible.contains(tab)
+    }
+
+    func setTabVisible(_ tab: PopoverTab, visible: Bool) {
+        var tabs = loadVisibleTabs()
+        if visible {
+            if !tabs.contains(tab) {
+                // Insert at the correct position based on allCases order
+                let allOrder = PopoverTab.allCases
+                let insertIndex = tabs.firstIndex { existing in
+                    guard let existingIdx = allOrder.firstIndex(of: existing),
+                          let newIdx = allOrder.firstIndex(of: tab) else { return false }
+                    return existingIdx > newIdx
+                } ?? tabs.endIndex
+                tabs.insert(tab, at: insertIndex)
+            }
+        } else {
+            tabs.removeAll { $0 == tab }
+        }
+        saveVisibleTabs(tabs)
+    }
+
+    private func loadVisibleTabs() -> [PopoverTab] {
+        guard let data = visibleTabsJSON.data(using: .utf8),
+              let tabs = try? JSONDecoder().decode([PopoverTab].self, from: data),
+              !tabs.isEmpty else {
+            // Default: all tabs with defaultVisible = true
+            return PopoverTab.allCases.filter { $0.defaultVisible }
+        }
+        return tabs
+    }
+
+    private func saveVisibleTabs(_ tabs: [PopoverTab]) {
+        if let data = try? JSONEncoder().encode(tabs),
+           let json = String(data: data, encoding: .utf8) {
+            visibleTabsJSON = json
+            objectWillChange.send()
+        }
+    }
+
+    // Weather settings
+    @AppStorage("weatherCity") var weatherCity: String = ""
+    @AppStorage("showFeelsLike") var showFeelsLike: Bool = true
+    @AppStorage("showUVIndex") var showUVIndex: Bool = true
+    @AppStorage("showVisibility") var showVisibility: Bool = true
+    @AppStorage("showPressure") var showPressure: Bool = true
+    @AppStorage("showDewPoint") var showDewPoint: Bool = true
+    @AppStorage("showSunriseSunset") var showSunriseSunset: Bool = true
+    @AppStorage("showHourlyForecast") var showHourlyForecast: Bool = true
+    @AppStorage("showDailyForecast") var showDailyForecast: Bool = true
+    @AppStorage("windSpeedUnit") var windSpeedUnit: WindSpeedUnit = .kmh
+    @AppStorage("pressureUnit") var pressureUnit: PressureUnit = .hPa
+    @AppStorage("visibilityUnit") var visibilityUnit: VisibilityUnit = .km
+
+    // Alert thresholds
+    @AppStorage("cpuTempAlertEnabled") var cpuTempAlertEnabled: Bool = false
+    @AppStorage("cpuTempThreshold") var cpuTempThreshold: Double = 90.0
+    @AppStorage("memoryAlertEnabled") var memoryAlertEnabled: Bool = false
+    @AppStorage("memoryThreshold") var memoryThreshold: Double = 85.0
+    @AppStorage("gpuAlertEnabled") var gpuAlertEnabled: Bool = false
+    @AppStorage("gpuThreshold") var gpuThreshold: Double = 90.0
+
+    var timeFormatter: DateFormatter {
+        let f = DateFormatter()
+        switch timeFormat {
+        case .twelveHour:
+            f.dateFormat = "h:mm:ss a"
+        case .twentyFourHour:
+            f.dateFormat = "HH:mm:ss"
+        }
+        return f
+    }
+
+    var menuBarFont: NSFont {
+        let size = menuBarFontSize > 0
+            ? CGFloat(menuBarFontSize)
+            : NSFont.systemFontSize(for: .small)
+
+        if !menuBarFontName.isEmpty, let font = NSFont(name: menuBarFontName, size: size) {
+            return font
+        }
+        return NSFont.monospacedDigitSystemFont(ofSize: size, weight: .regular)
+    }
+
+    /// Whether the status bar needs image-based rendering (custom color, font, or size)
+    var menuBarNeedsImageRendering: Bool {
+        menuBarTextColor != .system || menuBarFontSize > 0 || !menuBarFontName.isEmpty
+    }
+
+    func formatTemp(_ celsius: Double) -> String {
+        switch temperatureUnit {
+        case .celsius:
+            return String(format: "%.0f°C", celsius)
+        case .fahrenheit:
+            return String(format: "%.0f°F", celsius * 9.0 / 5.0 + 32.0)
+        }
+    }
+}
+

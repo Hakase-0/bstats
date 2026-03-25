@@ -1,0 +1,357 @@
+import SwiftUI
+
+struct OverviewTabView: View {
+    let snapshot: SystemSnapshot
+    @EnvironmentObject var settings: SettingsManager
+    @EnvironmentObject var weather: WeatherService
+
+    var body: some View {
+        VStack(spacing: 12) {
+            // Weather
+            if settings.showWeather, weather.weather.isAvailable {
+                weatherRow
+                Divider()
+            }
+
+            // CPU bar
+            if settings.showCPUBar {
+                MetricRow(
+                    icon: "cpu",
+                    label: "CPU",
+                    value: String(format: "%.0f%%", snapshot.cpuUsage),
+                    detail: settings.formatTemp(snapshot.cpuTemperature),
+                    progress: snapshot.cpuUsage / 100.0,
+                    tint: colorForUsage(snapshot.cpuUsage)
+                )
+            }
+
+            // CPU history graph
+            if settings.showCPUGraph {
+                graphSection(title: "CPU History", data: snapshot.cpuHistory) { v in
+                    String(format: "%.0f%%", v)
+                }
+            }
+
+            // GPU bar
+            if settings.showGPUBar {
+                MetricRow(
+                    icon: "rectangle.3.group",
+                    label: "GPU",
+                    value: String(format: "%.0f%%", snapshot.gpuUsage),
+                    detail: settings.formatTemp(snapshot.gpuTemperature),
+                    progress: snapshot.gpuUsage / 100.0,
+                    tint: colorForUsage(snapshot.gpuUsage)
+                )
+            }
+
+            // GPU history graph
+            if settings.showGPUGraph {
+                graphSection(title: "GPU History", data: snapshot.gpuHistory) { v in
+                    String(format: "%.0f%%", v)
+                }
+            }
+
+            // Memory bar
+            if settings.showMemoryBar {
+                let memPct = snapshot.memoryTotal > 0
+                    ? Double(snapshot.memoryUsed) / Double(snapshot.memoryTotal) * 100 : 0
+                MetricRow(
+                    icon: "memorychip",
+                    label: "Memory",
+                    value: String(format: "%.1f GB", Double(snapshot.memoryUsed) / 1_073_741_824),
+                    detail: String(format: "/ %.0f GB", Double(snapshot.memoryTotal) / 1_073_741_824),
+                    progress: memPct / 100.0,
+                    tint: colorForUsage(memPct)
+                )
+            }
+
+            // Memory history graph
+            if settings.showMemoryGraph {
+                graphSection(title: "Memory History", data: snapshot.memoryHistory) { v in
+                    String(format: "%.0f%%", v)
+                }
+            }
+
+            // Disk bar
+            if settings.showDiskBar {
+                let diskPct = snapshot.diskTotal > 0
+                    ? Double(snapshot.diskUsed) / Double(snapshot.diskTotal) * 100 : 0
+                MetricRow(
+                    icon: "internaldrive",
+                    label: "Disk",
+                    value: formatBytes(snapshot.diskUsed),
+                    detail: "/ \(formatBytes(snapshot.diskTotal))",
+                    progress: diskPct / 100.0,
+                    tint: colorForUsage(diskPct)
+                )
+            }
+
+            // Network history graph
+            if settings.showNetworkGraph {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Network")
+                        .font(.callout.bold())
+                        .foregroundColor(.secondary)
+                    SparklineView(data: snapshot.networkDownHistory, height: 50,
+                                  color: settings.theme.accent) { v in
+                        formatBytes(UInt64(v)) + "/s"
+                    }
+                    EmptyView()
+                }
+                .padding(.horizontal, 4)
+            }
+
+            // Battery bar
+            if settings.showBatteryBar, snapshot.batteryLevel > 0 {
+                MetricRow(
+                    icon: batteryIcon,
+                    label: "Battery",
+                    value: String(format: "%.0f%%", snapshot.batteryLevel),
+                    detail: batteryDetail,
+                    progress: snapshot.batteryLevel / 100.0,
+                    tint: batteryColor(snapshot.batteryLevel)
+                )
+            }
+
+            // Fans
+            if settings.showFans, !snapshot.fanSpeeds.isEmpty {
+                HStack {
+                    Image(systemName: "fan")
+                        .frame(width: 20)
+                    Text("Fans")
+                        .font(.callout)
+                    Spacer()
+                    let allIdle = snapshot.fanSpeeds.allSatisfy { $0.currentRPM == 0 }
+                    if allIdle {
+                        Text("Idle")
+                            .font(.callout.monospacedDigit())
+                            .foregroundColor(.secondary)
+                    } else {
+                        ForEach(snapshot.fanSpeeds, id: \.id) { fan in
+                            Text("\(fan.currentRPM) RPM")
+                                .font(.callout.monospacedDigit())
+                                .foregroundColor(.secondary)
+                        }
+                    }
+                }
+                .padding(.horizontal, 4)
+            }
+
+            // Thermal Pressure
+            if settings.showThermalPressure, snapshot.thermalPressure != .nominal {
+                let thermalIcon: String = {
+                    switch snapshot.thermalPressure {
+                    case .critical: return "thermometer.sun.fill"
+                    case .serious:  return "thermometer.high"
+                    case .fair:     return "thermometer.medium"
+                    default:        return "thermometer.low"
+                    }
+                }()
+                HStack {
+                    Image(systemName: thermalIcon)
+                        .foregroundColor(settings.theme.danger)
+                    Text("Thermal Pressure: \(snapshot.thermalPressure.rawValue)")
+                        .font(.callout)
+                        .foregroundColor(settings.theme.danger)
+                    Spacer()
+                }
+                .padding(.horizontal, 4)
+            }
+
+            // MLX indicator
+            if settings.showMLXIndicator, snapshot.mlxActive {
+                HStack {
+                    Image(systemName: "point.3.connected.trianglepath.dotted")
+                        .foregroundColor(settings.effectiveTertiary)
+                    Text("MLX Active")
+                        .font(.callout)
+                    Spacer()
+                    Text(formatBytes(snapshot.mlxTotalGPUMemory))
+                        .font(.callout.monospacedDigit())
+                        .foregroundColor(.secondary)
+                }
+                .padding(.horizontal, 4)
+            }
+        }
+        .padding(12)
+    }
+
+    // MARK: - Graph Section Helper
+
+    @ViewBuilder
+    private func graphSection(title: String, data: [Double],
+                              formatValue: @escaping (Double) -> String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+                .font(.callout.bold())
+                .foregroundColor(.secondary)
+            SparklineView(data: data, height: 50, color: settings.theme.accent,
+                          formatValue: formatValue)
+        }
+        .padding(.horizontal, 4)
+    }
+
+    // MARK: - Helpers
+
+    /// All bars start as accent. As usage increases, color shifts through
+    /// secondary → tertiary → warning → danger to indicate severity.
+    private func colorForUsage(_ pct: Double) -> Color {
+        if pct > 90 { return settings.theme.danger }
+        if pct > 75 { return settings.theme.warning }
+        if pct > 55 { return settings.effectiveTertiary }
+        if pct > 35 { return settings.effectiveSecondary }
+        return settings.theme.accent
+    }
+
+    private func batteryColor(_ pct: Double) -> Color {
+        if pct < 20 { return settings.theme.danger }
+        if pct < 50 { return settings.theme.warning }
+        // Charging: use secondary accent, not charging: use primary accent
+        return snapshot.isCharging ? settings.effectiveSecondary : settings.theme.accent
+    }
+
+    private var batteryIcon: String {
+        let level = snapshot.batteryLevel
+        let base: String
+        if level <= 10 { base = "battery.0" }
+        else if level <= 37 { base = "battery.25" }
+        else if level <= 62 { base = "battery.50" }
+        else if level <= 87 { base = "battery.75" }
+        else { base = "battery.100" }
+        return snapshot.isCharging ? "\(base).bolt" : base
+    }
+
+    private var batteryDetail: String {
+        if snapshot.isCharging {
+            if snapshot.timeToCharge > 0 {
+                return "\(formatDuration(snapshot.timeToCharge)) to full"
+            }
+            return "Charging"
+        } else {
+            if snapshot.timeRemaining > 0 {
+                return "\(formatDuration(snapshot.timeRemaining)) remaining"
+            }
+            return ""
+        }
+    }
+
+    private func formatDuration(_ seconds: TimeInterval) -> String {
+        let total = Int(seconds)
+        let hours = total / 3600
+        let minutes = (total % 3600) / 60
+        return "\(hours):\(String(format: "%02d", minutes))"
+    }
+
+    // MARK: - Weather
+
+    private var weatherRow: some View {
+        let w = weather.weather
+        return VStack(spacing: 4) {
+            HStack(spacing: 6) {
+                Image(systemName: w.conditionIcon)
+                    .font(.system(size: 18))
+                    .symbolRenderingMode(.hierarchical)
+                    .foregroundStyle(weatherIconColor(w.conditionCode))
+                    .frame(width: 22)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(w.conditionText)
+                        .font(.callout.bold())
+                    if !w.locationName.isEmpty {
+                        Text(w.locationName)
+                            .font(.system(size: 11))
+                            .foregroundColor(.secondary)
+                    }
+                }
+                Spacer()
+                VStack(alignment: .trailing, spacing: 1) {
+                    Text(settings.formatTemp(w.temperature))
+                        .font(.callout.monospacedDigit().bold())
+                    HStack(spacing: 6) {
+                        Text("\(w.humidity)%")
+                            .font(.system(size: 11).monospacedDigit())
+                            .foregroundColor(.secondary)
+                        Text(settings.windSpeedUnit.format(w.windSpeed))
+                            .font(.system(size: 11).monospacedDigit())
+                            .foregroundColor(.secondary)
+                    }
+                }
+            }
+
+            // Optional extra weather details
+            let extras = weatherExtras(w)
+            if !extras.isEmpty {
+                HStack(spacing: 10) {
+                    ForEach(extras, id: \.label) { extra in
+                        HStack(spacing: 2) {
+                            Image(systemName: extra.icon)
+                                .font(.system(size: 9))
+                                .foregroundColor(.secondary)
+                            Text(extra.value)
+                                .font(.system(size: 10).monospacedDigit())
+                                .foregroundColor(.secondary)
+                        }
+                    }
+                    Spacer()
+                }
+                .padding(.leading, 28)
+            }
+        }
+        .padding(.horizontal, 4)
+    }
+
+    private struct WeatherExtra: Hashable {
+        let label: String
+        let icon: String
+        let value: String
+    }
+
+    private func weatherExtras(_ w: WeatherData) -> [WeatherExtra] {
+        var extras: [WeatherExtra] = []
+        if settings.showFeelsLike {
+            extras.append(WeatherExtra(label: "feels", icon: "thermometer.variable",
+                                       value: settings.formatTemp(w.feelsLike)))
+        }
+        if settings.showUVIndex {
+            extras.append(WeatherExtra(label: "uv", icon: "sun.max.fill",
+                                       value: String(format: "UV %.0f", w.uvIndex)))
+        }
+        if settings.showVisibility {
+            extras.append(WeatherExtra(label: "vis", icon: "eye",
+                                       value: settings.visibilityUnit.format(w.visibility)))
+        }
+        if settings.showPressure {
+            extras.append(WeatherExtra(label: "hpa", icon: "gauge.with.needle",
+                                       value: settings.pressureUnit.format(w.pressure)))
+        }
+        if settings.showDewPoint {
+            extras.append(WeatherExtra(label: "dew", icon: "drop",
+                                       value: settings.formatTemp(w.dewPoint)))
+        }
+        if settings.showSunriseSunset, let rise = w.sunrise, let set = w.sunset {
+            let fmt = DateFormatter()
+            fmt.dateFormat = "H:mm"
+            extras.append(WeatherExtra(label: "sun", icon: "sunrise",
+                                       value: "\(fmt.string(from: rise))–\(fmt.string(from: set))"))
+        }
+        return extras
+    }
+
+    private func weatherIconColor(_ code: Int) -> Color {
+        switch code {
+        case 0, 1:           return .yellow       // Clear / mostly clear
+        case 2:              return .orange        // Partly cloudy
+        case 3:              return Color(white: 0.7) // Overcast — bright cloud
+        case 45, 48:         return Color(white: 0.65) // Fog
+        case 51, 53, 55:     return .cyan          // Drizzle
+        case 56, 57:         return .blue          // Freezing drizzle
+        case 61, 63, 80, 81: return .blue          // Rain
+        case 65, 82:         return Color(red: 0.2, green: 0.3, blue: 0.9) // Heavy rain
+        case 66, 67:         return .indigo        // Freezing rain
+        case 71, 73, 85:     return .cyan          // Snow
+        case 75, 77, 86:     return .white         // Heavy snow
+        case 95:             return .purple         // Thunderstorm
+        case 96, 99:         return .purple         // Thunderstorm + hail
+        default:             return .secondary
+        }
+    }
+}

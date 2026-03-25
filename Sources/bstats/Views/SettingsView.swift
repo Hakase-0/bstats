@@ -1,0 +1,812 @@
+import SwiftUI
+import ServiceManagement
+
+struct SettingsView: View {
+    @EnvironmentObject var settings: SettingsManager
+    @ObservedObject private var updateManager = UpdateManager.shared
+
+    private enum SettingsTab: String, CaseIterable {
+        case overview, menuBar, general, weather, alerts, fanControl, updates
+
+        var label: String {
+            switch self {
+            case .overview:    return "Overview"
+            case .menuBar:     return "Menu Bar"
+            case .general:     return "General"
+            case .weather:     return "Weather"
+            case .alerts:      return "Alerts"
+            case .fanControl:  return "Fan Control"
+            case .updates:     return "Updates"
+            }
+        }
+
+        var icon: String {
+            switch self {
+            case .overview:    return "gauge.with.dots.needle.67percent"
+            case .menuBar:     return "menubar.rectangle"
+            case .general:     return "gear"
+            case .weather:     return "cloud.sun.fill"
+            case .alerts:      return "bell"
+            case .fanControl:  return "fan"
+            case .updates:     return "arrow.triangle.2.circlepath"
+            }
+        }
+    }
+
+    @State private var selectedSettingsTab: SettingsTab = .overview
+
+    var body: some View {
+        VStack(spacing: 0) {
+            // Custom themed tab bar
+            HStack(spacing: 2) {
+                ForEach(SettingsTab.allCases, id: \.self) { tab in
+                    let isSelected = selectedSettingsTab == tab
+                    Button {
+                        selectedSettingsTab = tab
+                    } label: {
+                        Text(tab.label)
+                            .font(.system(size: 12, weight: isSelected ? .semibold : .regular))
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .foregroundColor(isSelected ? .white : Color(white: 0.6))
+                            .background(
+                                RoundedRectangle(cornerRadius: 6)
+                                    .fill(isSelected ? settings.theme.accent.opacity(0.55) : Color.clear)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.top, 10)
+            .padding(.bottom, 6)
+
+            Divider()
+
+            // Tab content
+            Group {
+                switch selectedSettingsTab {
+                case .overview:    overviewTab
+                case .menuBar:     menuBarTab
+                case .general:     generalTab
+                case .weather:     weatherSettingsTab
+                case .alerts:      alertsTab
+                case .fanControl:  fanControlTab
+                case .updates:     updatesTab
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .accentColor(settings.theme.accent)
+        .frame(width: 620, height: 620)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
+            Text("bstats v\(version)")
+                .font(.system(size: 10, design: .monospaced))
+                .foregroundColor(.secondary.opacity(0.6))
+                .frame(maxWidth: .infinity, minHeight: 20)
+                .padding(.vertical, 6)
+        }
+    }
+
+    // MARK: - Overview Widgets
+
+    private var overviewTab: some View {
+        ScrollView {
+            VStack(spacing: 0) {
+                // Tab visibility — active bar + available pool
+                settingsSection("Visible Tabs") {
+                    VStack(alignment: .leading, spacing: 10) {
+                        tabActiveBar
+                        tabAvailablePool
+                    }
+                }
+
+                settingsSection("Status Bars") {
+                    toggleRow("CPU", icon: "cpu", isOn: $settings.showCPUBar)
+                    Divider()
+                    toggleRow("GPU", icon: "rectangle.3.group", isOn: $settings.showGPUBar)
+                    Divider()
+                    toggleRow("Memory", icon: "memorychip", isOn: $settings.showMemoryBar)
+                    Divider()
+                    toggleRow("Disk", icon: "internaldrive", isOn: $settings.showDiskBar)
+                    Divider()
+                    toggleRow("Battery", icon: "battery.75", isOn: $settings.showBatteryBar)
+                    Divider()
+                    toggleRow("Fans", icon: "fan", isOn: $settings.showFans)
+                }
+
+                settingsSection("Graphs") {
+                    toggleRow("CPU History", icon: "chart.xyaxis.line", isOn: $settings.showCPUGraph)
+                    Divider()
+                    toggleRow("GPU History", icon: "chart.xyaxis.line", isOn: $settings.showGPUGraph)
+                    Divider()
+                    toggleRow("Memory History", icon: "chart.xyaxis.line", isOn: $settings.showMemoryGraph)
+                    Divider()
+                    toggleRow("Network History", icon: "chart.xyaxis.line", isOn: $settings.showNetworkGraph)
+                }
+
+                settingsSection("Other") {
+                    toggleRow("Weather", icon: "cloud.sun.fill", isOn: $settings.showWeather)
+                    Divider()
+                    toggleRow("Thermal Pressure", icon: "thermometer.high", isOn: $settings.showThermalPressure)
+                    Divider()
+                    toggleRow("MLX Indicator", icon: "point.3.connected.trianglepath.dotted", isOn: $settings.showMLXIndicator)
+                }
+            }
+            .padding()
+        }
+    }
+
+    // MARK: - Tab Active Bar
+
+    private var visibleTabs: [PopoverTab] {
+        PopoverTab.allCases.filter { settings.isTabVisible($0) }
+    }
+
+    private var hiddenTabs: [PopoverTab] {
+        PopoverTab.allCases.filter { !settings.isTabVisible($0) }
+    }
+
+    private var tabActiveBar: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Active")
+                .font(.system(size: 10, weight: .medium))
+                .foregroundColor(.secondary)
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 4) {
+                    if visibleTabs.isEmpty {
+                        Text("Click below to add tabs")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                            .padding(.horizontal, 8)
+                    }
+                    ForEach(visibleTabs) { tab in
+                        TabPillView(tab: tab, isActive: true, theme: settings.theme) {
+                            if visibleTabs.count > 1 {
+                                settings.setTabVisible(tab, visible: false)
+                            }
+                        }
+                    }
+                }
+                .padding(.vertical, 4)
+                .padding(.horizontal, 2)
+            }
+            .frame(height: 32)
+            .background(
+                RoundedRectangle(cornerRadius: 6)
+                    .fill(.bar)
+                    .shadow(color: .black.opacity(0.08), radius: 2)
+            )
+        }
+    }
+
+    private var tabAvailablePool: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Available")
+                .font(.system(size: 10, weight: .medium))
+                .foregroundColor(.secondary)
+
+            let columns = [GridItem(.adaptive(minimum: 80), spacing: 6)]
+            LazyVGrid(columns: columns, spacing: 6) {
+                ForEach(hiddenTabs) { tab in
+                    TabPillView(tab: tab, isActive: false, theme: settings.theme) {
+                        settings.setTabVisible(tab, visible: true)
+                    }
+                }
+            }
+            .padding(6)
+            .frame(minHeight: 32)
+            .background(
+                RoundedRectangle(cornerRadius: 6)
+                    .fill(Color.secondary.opacity(0.05))
+                    .strokeBorder(Color.secondary.opacity(0.2), style: StrokeStyle(lineWidth: 1, dash: [4]))
+            )
+        }
+    }
+
+    /// A themed segmented picker that uses the accent color instead of system blue.
+    private func themedSegment<T: Hashable>(_ selection: Binding<T>, options: [(T, String)]) -> some View {
+        HStack(spacing: 1) {
+            ForEach(options, id: \.0) { value, label in
+                let isSelected = selection.wrappedValue == value
+                Button {
+                    selection.wrappedValue = value
+                } label: {
+                    Text(label)
+                        .font(.system(size: 12, weight: isSelected ? .semibold : .regular))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .foregroundColor(isSelected ? .white : Color(white: 0.6))
+                        .background(
+                            RoundedRectangle(cornerRadius: 5)
+                                .fill(isSelected ? settings.theme.accent.opacity(0.55) : Color.clear)
+                        )
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(2)
+        .background(
+            RoundedRectangle(cornerRadius: 7)
+                .fill(Color.secondary.opacity(0.12))
+        )
+    }
+
+    private func toggleRow(_ label: String, icon: String, isOn: Binding<Bool>) -> some View {
+        HStack {
+            Image(systemName: icon)
+                .foregroundColor(settings.theme.accent)
+                .frame(width: 20)
+            Text(label)
+                .font(.body)
+            Spacer()
+            Toggle("", isOn: isOn)
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                .tint(settings.theme.accent)
+                .accentColor(settings.theme.accent)
+        }
+        .accentColor(settings.theme.accent)
+        .padding(.vertical, 4)
+    }
+
+    // MARK: - Custom Theme Editor
+
+    private var customThemeEditor: some View {
+        VStack(spacing: 6) {
+            customColorRow("Accent", hex: $settings.customAccent)
+            Divider()
+            customColorRow("Secondary", hex: $settings.customSecondary)
+            Divider()
+            customColorRow("Tertiary", hex: $settings.customTertiary)
+            Divider()
+            customColorRow("Warning", hex: $settings.customWarning)
+            Divider()
+            customColorRow("Danger", hex: $settings.customDanger)
+            Divider()
+            customColorRow("Muted", hex: $settings.customMuted)
+        }
+    }
+
+    private func customColorRow(_ label: String, hex: Binding<String>) -> some View {
+        HStack(spacing: 8) {
+            Text(label)
+                .font(.system(size: 11))
+                .frame(width: 60, alignment: .leading)
+
+            // Hex input
+            HStack(spacing: 2) {
+                Text("#")
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundColor(.secondary)
+                TextField("", text: hex)
+                    .font(.system(size: 11, design: .monospaced))
+                    .textFieldStyle(.plain)
+                    .frame(width: 60)
+                    .onChange(of: hex.wrappedValue) { _, newVal in
+                        let clean = newVal.filter { "0123456789ABCDEFabcdef".contains($0) }
+                        if clean != newVal { hex.wrappedValue = clean }
+                        if clean.count > 6 { hex.wrappedValue = String(clean.prefix(6)) }
+                    }
+            }
+            .padding(.horizontal, 6)
+            .padding(.vertical, 3)
+            .background(
+                RoundedRectangle(cornerRadius: 4)
+                    .fill(Color.secondary.opacity(0.08))
+            )
+
+            Spacer()
+
+            RoundedRectangle(cornerRadius: 3)
+                .fill(Color(hex: hex.wrappedValue))
+                .frame(width: 40, height: 14)
+        }
+    }
+
+    // MARK: - Menu Bar
+
+    private var menuBarTab: some View {
+        VStack {
+            MenuBarConfiguratorView()
+                .padding()
+            Spacer()
+        }
+    }
+
+    // MARK: - General
+
+    private let controlWidth: CGFloat = 180
+
+    private var generalTab: some View {
+        ScrollView {
+            VStack(spacing: 0) {
+                settingsSection("Behavior") {
+                    settingsRow("Update Interval") {
+                        Picker("", selection: $settings.updateInterval) {
+                            Text("1 second").tag(1.0)
+                            Text("2 seconds").tag(2.0)
+                            Text("5 seconds").tag(5.0)
+                            Text("10 seconds").tag(10.0)
+                        }
+                        .labelsHidden()
+
+                    }
+
+                    Divider()
+
+                    settingsRow("Launch at Login") {
+                        Toggle("", isOn: $settings.launchAtLogin)
+                            .labelsHidden()
+                            .toggleStyle(.switch)
+                            .tint(settings.theme.accent)
+                            .controlSize(.small)
+                            .onChange(of: settings.launchAtLogin) { _, newValue in
+                                configureLaunchAtLogin(newValue)
+                            }
+                    }
+
+                    Divider()
+
+                    settingsRow("Show MLX Tab") {
+                        Toggle("", isOn: $settings.showMLXTab)
+                            .labelsHidden()
+                            .toggleStyle(.switch)
+                            .tint(settings.theme.accent)
+                            .controlSize(.small)
+                    }
+
+                    Divider()
+
+                    settingsRow("Close on Click Outside") {
+                        Toggle("", isOn: $settings.closeOnClickOutside)
+                            .labelsHidden()
+                            .toggleStyle(.switch)
+                            .tint(settings.theme.accent)
+                            .controlSize(.small)
+                    }
+                }
+
+                settingsSection("Units") {
+                    settingsRow("Temperature") {
+                        themedSegment($settings.temperatureUnit, options: [
+                            (.celsius, "°C"), (.fahrenheit, "°F")
+                        ])
+                    }
+
+                    Divider()
+
+                    settingsRow("Time Format") {
+                        themedSegment($settings.timeFormat, options: [
+                            (.twelveHour, "12-hour"), (.twentyFourHour, "24-hour")
+                        ])
+                    }
+                }
+
+                settingsSection("Color Theme") {
+                    settingsRow("Theme") {
+                        Picker("", selection: $settings.themePreset) {
+                            ForEach(ThemePreset.allCases) { preset in
+                                HStack(spacing: 6) {
+                                    Circle()
+                                        .fill(preset.theme.accent)
+                                        .frame(width: 8, height: 8)
+                                    Text(preset.displayName)
+                                }
+                                .tag(preset)
+                            }
+                        }
+                        .labelsHidden()
+                    }
+
+                    Divider()
+
+                    if settings.themePreset == .custom {
+                        // Editable color swatches for custom theme
+                        customThemeEditor
+                    } else {
+                        // Live preview swatch (read-only)
+                        HStack(spacing: 6) {
+                            Text("Preview")
+                                .font(.body)
+                            Spacer()
+                            ForEach(["accent", "secondary", "tertiary", "warning", "danger", "muted"], id: \.self) { name in
+                                let color: Color = {
+                                    switch name {
+                                    case "accent":    return settings.theme.accent
+                                    case "secondary": return settings.theme.secondary
+                                    case "tertiary":  return settings.theme.tertiary
+                                    case "warning":   return settings.theme.warning
+                                    case "danger":    return settings.theme.danger
+                                    case "muted":     return settings.theme.muted
+                                    default:          return .gray
+                                    }
+                                }()
+                                RoundedRectangle(cornerRadius: 3)
+                                    .fill(color)
+                                    .frame(width: 22, height: 14)
+                            }
+                        }
+                        .padding(.vertical, 4)
+                    }
+
+                    Divider()
+
+                    Toggle(isOn: $settings.useSecondaryColors) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Use secondary & tertiary colors")
+                                .font(.body)
+                            Text("When off, all colored elements use the primary accent color")
+                                .font(.system(size: 10))
+                                .foregroundColor(.secondary)
+                        }
+                    }
+                    .tint(settings.theme.accent)
+                }
+
+                settingsSection("Menu Bar Appearance") {
+                    settingsRow("Text Color") {
+                        Picker("", selection: $settings.menuBarTextColor) {
+                            ForEach(MenuBarTextColor.allCases, id: \.self) { color in
+                                HStack(spacing: 6) {
+                                    Circle()
+                                        .fill(Color(nsColor: color.nsColor))
+                                        .frame(width: 8, height: 8)
+                                    Text(color.displayName)
+                                }
+                                .tag(color)
+                            }
+                        }
+                        .labelsHidden()
+
+                    }
+
+                    Divider()
+
+                    settingsRow("Font") {
+                        Picker("", selection: $settings.menuBarFontName) {
+                            Text("System Default").tag("")
+                            Text("SF Mono").tag("SFMono-Regular")
+                            Text("Menlo").tag("Menlo")
+                            Text("Monaco").tag("Monaco")
+                            Text("Courier New").tag("Courier New")
+                            Text("Helvetica Neue").tag("HelveticaNeue")
+                            Text("Avenir Next").tag("AvenirNext-Regular")
+                            Text("Futura").tag("Futura-Medium")
+                        }
+                        .labelsHidden()
+
+                    }
+
+                    Divider()
+
+                    settingsRow("Font Size") {
+                        Picker("", selection: $settings.menuBarFontSize) {
+                            Text("Default").tag(0.0)
+                            Text("9 pt").tag(9.0)
+                            Text("10 pt").tag(10.0)
+                            Text("11 pt").tag(11.0)
+                            Text("12 pt").tag(12.0)
+                            Text("13 pt").tag(13.0)
+                            Text("14 pt").tag(14.0)
+                        }
+                        .labelsHidden()
+
+                    }
+
+                    Divider()
+
+                    settingsRow("Graph Background") {
+                        Picker("", selection: $settings.graphBackground) {
+                            ForEach(GraphBackground.allCases, id: \.self) { bg in
+                                HStack(spacing: 6) {
+                                    RoundedRectangle(cornerRadius: 2)
+                                        .fill(bg.color)
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 2)
+                                                .stroke(Color.secondary.opacity(0.3), lineWidth: 0.5)
+                                        )
+                                        .frame(width: 14, height: 10)
+                                    Text(bg.displayName)
+                                }
+                                .tag(bg)
+                            }
+                        }
+                        .labelsHidden()
+
+                    }
+                }
+
+            }
+            .padding()
+        }
+    }
+
+    // MARK: - Weather Settings
+
+    private var weatherSettingsTab: some View {
+        ScrollView {
+            VStack(spacing: 0) {
+                settingsSection("Location") {
+                    CitySearchField()
+                }
+
+                settingsSection("Units") {
+                    settingsRow("Temperature") {
+                        themedSegment($settings.temperatureUnit, options: [
+                            (.celsius, "°C"), (.fahrenheit, "°F")
+                        ])
+                    }
+
+                    Divider()
+
+                    settingsRow("Wind Speed") {
+                        themedSegment($settings.windSpeedUnit, options:
+                            WindSpeedUnit.allCases.map { ($0, $0.displayName) }
+                        )
+                    }
+
+                    Divider()
+
+                    settingsRow("Pressure") {
+                        themedSegment($settings.pressureUnit, options:
+                            PressureUnit.allCases.map { ($0, $0.displayName) }
+                        )
+                    }
+
+                    Divider()
+
+                    settingsRow("Visibility") {
+                        themedSegment($settings.visibilityUnit, options:
+                            VisibilityUnit.allCases.map { ($0, $0.displayName) }
+                        )
+                    }
+                }
+
+                settingsSection("Overview Display") {
+                    toggleRow("Feels Like", icon: "thermometer.variable", isOn: $settings.showFeelsLike)
+                    Divider()
+                    toggleRow("UV Index", icon: "sun.max.fill", isOn: $settings.showUVIndex)
+                    Divider()
+                    toggleRow("Visibility", icon: "eye", isOn: $settings.showVisibility)
+                    Divider()
+                    toggleRow("Pressure", icon: "gauge.with.needle", isOn: $settings.showPressure)
+                    Divider()
+                    toggleRow("Dew Point", icon: "drop", isOn: $settings.showDewPoint)
+                    Divider()
+                    toggleRow("Sunrise / Sunset", icon: "sunrise", isOn: $settings.showSunriseSunset)
+                }
+
+                settingsSection("Weather Tab") {
+                    toggleRow("Hourly Forecast", icon: "clock", isOn: $settings.showHourlyForecast)
+                    Divider()
+                    toggleRow("Daily Forecast", icon: "calendar", isOn: $settings.showDailyForecast)
+                }
+            }
+            .padding()
+        }
+    }
+
+    // MARK: - Alerts
+
+    private var alertsTab: some View {
+        ScrollView {
+            VStack(spacing: 0) {
+                settingsSection("CPU Temperature") {
+                    settingsRow("Enable Alert") {
+                        Toggle("", isOn: $settings.cpuTempAlertEnabled)
+                            .labelsHidden()
+                            .toggleStyle(.switch)
+                            .tint(settings.theme.accent)
+                            .controlSize(.small)
+                    }
+                    if settings.cpuTempAlertEnabled {
+                        Divider()
+                        settingsRow("Threshold: \(Int(settings.cpuTempThreshold))°C") {
+                            Slider(value: $settings.cpuTempThreshold, in: 60...105, step: 5)
+                                .tint(settings.theme.accent)
+                        }
+                    }
+                }
+
+                settingsSection("Memory Pressure") {
+                    settingsRow("Enable Alert") {
+                        Toggle("", isOn: $settings.memoryAlertEnabled)
+                            .labelsHidden()
+                            .toggleStyle(.switch)
+                            .tint(settings.theme.accent)
+                            .controlSize(.small)
+                    }
+                    if settings.memoryAlertEnabled {
+                        Divider()
+                        settingsRow("Threshold: \(Int(settings.memoryThreshold))%") {
+                            Slider(value: $settings.memoryThreshold, in: 50...95, step: 5)
+                                .tint(settings.theme.accent)
+                        }
+                    }
+                }
+
+                settingsSection("GPU Usage") {
+                    settingsRow("Enable Alert") {
+                        Toggle("", isOn: $settings.gpuAlertEnabled)
+                            .labelsHidden()
+                            .toggleStyle(.switch)
+                            .tint(settings.theme.accent)
+                            .controlSize(.small)
+                    }
+                    if settings.gpuAlertEnabled {
+                        Divider()
+                        settingsRow("Threshold: \(Int(settings.gpuThreshold))%") {
+                            Slider(value: $settings.gpuThreshold, in: 50...100, step: 5)
+                                .tint(settings.theme.accent)
+        
+                        }
+                    }
+                }
+            }
+            .padding()
+        }
+    }
+
+    // MARK: - Fan Control
+
+    private var fanControlTab: some View {
+        ScrollView {
+            FanControlView()
+                .padding()
+        }
+    }
+
+    // MARK: - Updates
+
+    private var updatesTab: some View {
+        VStack(spacing: 20) {
+            Spacer()
+
+            Image(systemName: "arrow.triangle.2.circlepath")
+                .font(.system(size: 40))
+                .foregroundColor(.secondary)
+
+            Text("Current version: \(updateManager.currentVersion)")
+                .font(.title3)
+
+            if let latest = updateManager.latestVersion {
+                if updateManager.updateAvailable {
+                    Text("Version \(latest) is available!")
+                        .font(.headline)
+                        .foregroundColor(settings.theme.accent)
+                } else {
+                    Text("You're up to date.")
+                        .font(.headline)
+                        .foregroundColor(.secondary)
+                }
+            }
+
+            if let error = updateManager.errorMessage {
+                Text(error)
+                    .font(.callout)
+                    .foregroundColor(settings.theme.danger)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 40)
+            }
+
+            if updateManager.isDownloading {
+                VStack(spacing: 8) {
+                    ProgressView(value: updateManager.downloadProgress)
+                        .frame(width: 200)
+                    Text("Downloading update…")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+            } else if updateManager.updateAvailable {
+                Button("Update Now") {
+                    updateManager.downloadAndInstall()
+                }
+                .buttonStyle(.borderedProminent)
+            }
+
+            Button(updateManager.isChecking ? "Checking…" : "Check for Updates") {
+                updateManager.checkForUpdates()
+            }
+            .disabled(updateManager.isChecking || updateManager.isDownloading)
+
+            Spacer()
+        }
+        .frame(maxWidth: .infinity)
+        .onAppear {
+            updateManager.checkForUpdates()
+        }
+    }
+
+    // MARK: - Reusable Settings Layout
+
+    private func settingsSection<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(title)
+                .font(.caption.bold())
+                .foregroundColor(.secondary)
+                .padding(.bottom, 4)
+
+            VStack(spacing: 0) {
+                content()
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(Color(nsColor: .controlBackgroundColor))
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+        }
+        .padding(.bottom, 16)
+    }
+
+    private func settingsRow<Content: View>(_ label: String, @ViewBuilder content: () -> Content) -> some View {
+        HStack {
+            Text(label)
+                .font(.body)
+                .lineLimit(1)
+            Spacer()
+            content()
+                .frame(width: controlWidth, alignment: .trailing)
+        }
+        .padding(.vertical, 4)
+    }
+
+    // MARK: - Launch at Login
+
+    private func configureLaunchAtLogin(_ enabled: Bool) {
+        do {
+            if enabled {
+                try SMAppService.mainApp.register()
+            } else {
+                try SMAppService.mainApp.unregister()
+            }
+        } catch {
+            print("Failed to \(enabled ? "enable" : "disable") launch at login: \(error)")
+        }
+    }
+}
+
+// MARK: - Tab Pill (used in Overview settings)
+
+struct TabPillView: View {
+    let tab: PopoverTab
+    let isActive: Bool
+    let theme: ColorTheme
+    let action: () -> Void
+
+    @State private var hovering = false
+
+    var body: some View {
+        HStack(spacing: 3) {
+            if tab == .overview {
+                Text("監")
+                    .font(.custom("HiraMinProN-W6", size: 11))
+                    .foregroundColor(theme.accent)
+            } else if tab.usesBluetooth {
+                BluetoothIconView(size: 10, color: theme.accent)
+            } else {
+                Image(systemName: tab.iconName)
+                    .font(.system(size: 9))
+                    .foregroundColor(theme.accent)
+            }
+
+            Text(tab.label)
+                .font(.system(size: 10, weight: .medium))
+
+        }
+        .padding(.horizontal, 6)
+        .padding(.vertical, 3)
+        .background(
+            RoundedRectangle(cornerRadius: 4)
+                .fill(hovering
+                      ? (isActive ? Color.red.opacity(0.1) : theme.accent.opacity(0.15))
+                      : (isActive ? Color.clear : Color.secondary.opacity(0.08)))
+        )
+        .contentShape(Rectangle())
+        .onTapGesture(perform: action)
+        .onHover { hovering = $0 }
+        .help(isActive ? "Click to remove" : "Click to add")
+    }
+}

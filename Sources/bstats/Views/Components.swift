@@ -1,0 +1,275 @@
+import SwiftUI
+
+// MARK: - Metric Row
+
+struct MetricRow: View {
+    let icon: String
+    let label: String
+    let value: String
+    let detail: String
+    let progress: Double
+    let tint: Color
+
+    var body: some View {
+        VStack(spacing: 4) {
+            HStack(spacing: 6) {
+                Image(systemName: icon)
+                    .frame(width: 20)
+                    .foregroundColor(tint)
+                Text(label)
+                    .font(.callout)
+                Spacer()
+                HStack(spacing: 8) {
+                    Text(value)
+                        .font(.callout.monospacedDigit().bold())
+                    Text(detail)
+                        .font(.callout.monospacedDigit())
+                        .foregroundColor(.secondary)
+                }
+            }
+            ProgressView(value: min(max(progress, 0), 1))
+                .tint(tint)
+        }
+        .padding(.horizontal, 4)
+    }
+}
+
+// MARK: - Sparkline
+
+struct SparklineView: View {
+    let data: [Double]
+    let height: CGFloat
+    let color: Color
+    var formatValue: ((Double) -> String)? = nil
+    @EnvironmentObject var settings: SettingsManager
+
+    private let labelWidth: CGFloat = 38
+
+    var body: some View {
+        HStack(spacing: 4) {
+            // Y-axis labels (outside the graph)
+            if let fmt = formatValue {
+                let maxVal = max(data.max() ?? 1, 1)
+                let minVal = data.min() ?? 0
+                VStack {
+                    Text(fmt(maxVal))
+                        .font(.system(size: 10).monospacedDigit())
+                        .foregroundColor(.secondary)
+                    Spacer()
+                    Text(fmt(minVal))
+                        .font(.system(size: 10).monospacedDigit())
+                        .foregroundColor(.secondary)
+                }
+                .frame(width: labelWidth)
+            }
+
+            // Chart area
+            GeometryReader { geo in
+                if data.count >= 2 {
+                    let maxVal = max(data.max() ?? 1, 1)
+                    let minVal = data.min() ?? 0
+                    let range = max(maxVal - minVal, 1)
+
+                    RoundedRectangle(cornerRadius: 4)
+                        .fill(settings.graphBackground.color)
+
+                    Path { path in
+                        for (index, value) in data.enumerated() {
+                            let x = geo.size.width * CGFloat(index) / CGFloat(data.count - 1)
+                            let y = geo.size.height * (1 - CGFloat((value - minVal) / range))
+
+                            if index == 0 {
+                                path.move(to: CGPoint(x: x, y: y))
+                            } else {
+                                path.addLine(to: CGPoint(x: x, y: y))
+                            }
+                        }
+                    }
+                    .stroke(color, lineWidth: 1.5)
+
+                    // Filled area
+                    Path { path in
+                        path.move(to: CGPoint(x: 0, y: geo.size.height))
+                        for (index, value) in data.enumerated() {
+                            let x = geo.size.width * CGFloat(index) / CGFloat(data.count - 1)
+                            let y = geo.size.height * (1 - CGFloat((value - minVal) / range))
+                            path.addLine(to: CGPoint(x: x, y: y))
+                        }
+                        path.addLine(to: CGPoint(x: geo.size.width, y: geo.size.height))
+                        path.closeSubpath()
+                    }
+                    .fill(
+                        LinearGradient(
+                            colors: [color.opacity(0.3), color.opacity(0.05)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+                } else {
+                    // Not enough data
+                    RoundedRectangle(cornerRadius: 4)
+                        .fill(settings.graphBackground.color)
+                        .overlay(
+                            Text("Collecting data...")
+                                .font(.callout)
+                                .foregroundColor(.secondary)
+                        )
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 4))
+        }
+        .frame(height: height)
+    }
+}
+
+// MARK: - Process Icon
+
+/// Returns the app icon for a process name, or a generic gear icon if not found.
+/// Looks up the running NSRunningApplication list, then falls back to
+/// searching /Applications and /System/Applications.
+struct ProcessIconView: View {
+    let processName: String
+    let size: CGFloat
+
+    var body: some View {
+        Image(nsImage: Self.icon(for: processName))
+            .resizable()
+            .frame(width: size, height: size)
+    }
+
+    private static var iconCache: [String: NSImage] = [:]
+
+    static func icon(for name: String) -> NSImage {
+        if let cached = iconCache[name] { return cached }
+
+        let icon = lookupIcon(for: name)
+        iconCache[name] = icon
+        return icon
+    }
+
+    private static func lookupIcon(for name: String) -> NSImage {
+        let lowerName = name.lowercased()
+
+        // Check running apps first
+        for app in NSWorkspace.shared.runningApplications {
+            let bundleName = app.localizedName?.lowercased() ?? ""
+            let execName = app.executableURL?.lastPathComponent.lowercased() ?? ""
+            if bundleName == lowerName || execName == lowerName {
+                if let icon = app.icon { return icon }
+            }
+        }
+
+        // Search common app directories
+        let searchDirs = [
+            "/Applications",
+            "/System/Applications",
+            "/System/Applications/Utilities",
+            "/Applications/Utilities",
+        ]
+        for dir in searchDirs {
+            if let contents = try? FileManager.default.contentsOfDirectory(atPath: dir) {
+                for item in contents where item.hasSuffix(".app") {
+                    let appName = (item as NSString).deletingPathExtension.lowercased()
+                    if appName == lowerName || appName.contains(lowerName) || lowerName.contains(appName) {
+                        let path = "\(dir)/\(item)"
+                        let icon = NSWorkspace.shared.icon(forFile: path)
+                        return icon
+                    }
+                }
+            }
+        }
+
+        // Fallback: generic executable icon
+        return NSWorkspace.shared.icon(for: .executable)
+    }
+}
+
+// MARK: - Bluetooth Icon
+
+/// The official Bluetooth rune logo as a filled SwiftUI Shape.
+/// Path data sourced from UXWing (public domain, no attribution required).
+/// Original viewBox: 0 0 2070 3333
+struct BluetoothIcon: Shape {
+    func path(in rect: CGRect) -> Path {
+        // Scale from SVG coordinates (2070 × 3333) to the given rect
+        let sx = rect.width / 2070.0
+        let sy = rect.height / 3333.0
+        let ox = rect.minX
+        let oy = rect.minY
+
+        func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            CGPoint(x: ox + x * sx, y: oy + y * sy)
+        }
+
+        var p = Path()
+        // Main shape
+        p.move(to: pt(789, 1064))
+        p.addLine(to: pt(789, 0))
+        p.addLine(to: pt(2070, 1012))
+        p.addLine(to: pt(1368, 1655))
+        p.addLine(to: pt(2070, 2316))
+        p.addLine(to: pt(778, 3334))
+        p.addLine(to: pt(790, 2211))
+        p.addLine(to: pt(246, 2743))
+        p.addLine(to: pt(0, 2509))
+        p.addLine(to: pt(789, 1772))
+        p.addLine(to: pt(789, 1509))
+        p.addLine(to: pt(5, 778))
+        p.addLine(to: pt(251, 527))
+        p.addLine(to: pt(789, 1064))
+        p.closeSubpath()
+        // Upper-right notch
+        p.move(to: pt(1133, 712))
+        p.addLine(to: pt(1496, 1017))
+        p.addLine(to: pt(1133, 1309))
+        p.addLine(to: pt(1133, 712))
+        p.closeSubpath()
+        // Lower-right notch
+        p.move(to: pt(1133, 2016))
+        p.addLine(to: pt(1496, 2321))
+        p.addLine(to: pt(1133, 2613))
+        p.addLine(to: pt(1133, 2016))
+        p.closeSubpath()
+        return p
+    }
+}
+
+/// A View wrapper that renders the Bluetooth icon with a given size and color,
+/// matching the visual weight of SF Symbol icons.
+struct BluetoothIconView: View {
+    var size: CGFloat = 12
+    var color: Color = .primary
+
+    // The SVG's native aspect ratio: 2070 / 3333 ≈ 0.621
+    private let aspect: CGFloat = 2070.0 / 3333.0
+
+    var body: some View {
+        BluetoothIcon()
+            .fill(color, style: FillStyle(eoFill: true))
+            .aspectRatio(aspect, contentMode: .fit)
+            .frame(height: size)
+    }
+}
+
+// MARK: - Byte Formatting (global helper)
+
+func formatBytes(_ bytes: UInt64) -> String {
+    let tb = 1_099_511_627_776.0
+    let gb = 1_073_741_824.0
+    let mb = 1_048_576.0
+    let val = Double(bytes)
+    if val >= tb {
+        return String(format: "%.1f TB", val / tb)
+    } else if val >= gb {
+        // Show one decimal for < 10 GB, zero decimals for >= 10 GB
+        if val >= 10 * gb {
+            return String(format: "%.0f GB", val / gb)
+        }
+        return String(format: "%.1f GB", val / gb)
+    } else if val >= mb {
+        return String(format: "%.1f MB", val / mb)
+    } else if val >= 1024 {
+        return String(format: "%.1f KB", val / 1024)
+    }
+    return "\(bytes) B"
+}

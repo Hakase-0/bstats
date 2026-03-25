@@ -1,0 +1,53 @@
+name: Build and Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build release binary
+        run: swift build -c release
+
+      - name: Package app bundle
+        run: MODE=release bash build.sh
+
+      - name: Create DMG
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          DMG_NAME="bstats-v${VERSION}.dmg"
+          DMG_DIR="/tmp/dmg_staging"
+
+          rm -rf "$DMG_DIR"
+          mkdir -p "$DMG_DIR"
+          cp -R build/bstats.app "$DMG_DIR/"
+          ln -s /Applications "$DMG_DIR/Applications"
+
+          hdiutil create -volname "bstats" \
+            -srcfolder "$DMG_DIR" \
+            -ov -format UDZO \
+            -imagekey zlib-level=9 \
+            "$DMG_NAME"
+
+          echo "DMG_NAME=$DMG_NAME" >> $GITHUB_ENV
+          echo "DMG_SHA=$(shasum -a 256 $DMG_NAME | cut -d' ' -f1)" >> $GITHUB_ENV
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ${{ env.DMG_NAME }}
+          generate_release_notes: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Print SHA256 for tap update
+        run: |
+          echo "::notice::DMG SHA256: ${{ env.DMG_SHA }}"
+          echo "Update homebrew-bstats/Casks/bstats.rb with:"
+          echo "  version \"${GITHUB_REF_NAME#v}\""
+          echo "  sha256 \"${{ env.DMG_SHA }}\""
