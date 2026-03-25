@@ -471,7 +471,6 @@ class PrivacyMonitor {
             "zoom.us": "us.zoom.xos",
             "spotify": "com.spotify.client",
             "code": "com.microsoft.VSCode",
-            "claude": "com.anthropic.claudefordesktop",
         ]
         if let bundleID = commonBundleIDs[name.lowercased()],
            let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
