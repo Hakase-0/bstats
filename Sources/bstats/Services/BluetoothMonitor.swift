@@ -4,7 +4,7 @@ import IOKit
 /// Bluetooth device monitor that uses IORegistry instead of IOBluetooth framework.
 /// IOBluetooth's pairedDevices() triggers TCC Bluetooth permission checks which
 /// cause SIGABRT crashes when the app is launched from non-Bluetooth-entitled
-/// parent processes (e.g., terminal, Claude Code). IORegistry access doesn't
+/// parent processes (e.g., terminal). IORegistry access doesn't
 /// trigger TCC and provides the same device information.
 class BluetoothMonitor {
 
