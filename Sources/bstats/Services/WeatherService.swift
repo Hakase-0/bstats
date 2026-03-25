@@ -36,6 +36,7 @@ struct WeatherData {
     var visibility: Double = 0          // km
     var pressure: Double = 0            // hPa
     var dewPoint: Double = 0            // Celsius
+    var elevation: Double = 0           // meters above sea level
     var sunrise: Date?
     var sunset: Date?
 }
@@ -209,6 +210,7 @@ class WeatherService: NSObject, ObservableObject, CLLocationManagerDelegate {
             guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let current = json["current"] as? [String: Any] else { return }
 
+            let elevation = json["elevation"] as? Double ?? 0
             let temp = current["temperature_2m"] as? Double ?? 0
             let feelsLike = current["apparent_temperature"] as? Double ?? 0
             let humidity = current["relative_humidity_2m"] as? Int ?? 0
@@ -294,6 +296,7 @@ class WeatherService: NSObject, ObservableObject, CLLocationManagerDelegate {
                     visibility: visibility,
                     pressure: pressure,
                     dewPoint: dewPoint,
+                    elevation: elevation,
                     sunrise: self?.weather.sunrise,
                     sunset: self?.weather.sunset
                 )
@@ -355,28 +358,33 @@ class WeatherService: NSObject, ObservableObject, CLLocationManagerDelegate {
     static func describeWeatherCode(_ code: Int) -> (text: String, icon: String) {
         switch code {
         case 0:         return ("Clear", "sun.max.fill")
-        case 1:         return ("Mostly Clear", "sun.min.fill")
+        case 1:         return ("Mostly Clear", "sun.max.fill")
         case 2:         return ("Partly Cloudy", "cloud.sun.fill")
         case 3:         return ("Overcast", "cloud.fill")
-        case 45, 48:    return ("Fog", "cloud.fog.fill")
+        case 45:        return ("Fog", "cloud.fog.fill")
+        case 48:        return ("Freezing Fog", "cloud.fog.fill")
         case 51:        return ("Light Drizzle", "cloud.drizzle.fill")
         case 53:        return ("Drizzle", "cloud.drizzle.fill")
         case 55:        return ("Heavy Drizzle", "cloud.drizzle.fill")
-        case 56, 57:    return ("Freezing Drizzle", "cloud.sleet.fill")
+        case 56:        return ("Light Freezing Drizzle", "cloud.sleet.fill")
+        case 57:        return ("Freezing Drizzle", "cloud.sleet.fill")
         case 61:        return ("Light Rain", "cloud.rain.fill")
         case 63:        return ("Rain", "cloud.rain.fill")
         case 65:        return ("Heavy Rain", "cloud.heavyrain.fill")
-        case 66, 67:    return ("Freezing Rain", "cloud.sleet.fill")
+        case 66:        return ("Light Freezing Rain", "cloud.sleet.fill")
+        case 67:        return ("Heavy Freezing Rain", "cloud.sleet.fill")
         case 71:        return ("Light Snow", "cloud.snow.fill")
         case 73:        return ("Snow", "cloud.snow.fill")
-        case 75:        return ("Heavy Snow", "cloud.snow.fill")
-        case 77:        return ("Snow Grains", "cloud.snow.fill")
-        case 80:        return ("Light Showers", "cloud.rain.fill")
+        case 75:        return ("Heavy Snow", "wind.snow")
+        case 77:        return ("Snow Grains", "cloud.hail.fill")
+        case 80:        return ("Light Showers", "cloud.sun.rain.fill")
         case 81:        return ("Showers", "cloud.rain.fill")
         case 82:        return ("Heavy Showers", "cloud.heavyrain.fill")
-        case 85, 86:    return ("Snow Showers", "cloud.snow.fill")
+        case 85:        return ("Light Snow Showers", "cloud.snow.fill")
+        case 86:        return ("Heavy Snow Showers", "wind.snow")
         case 95:        return ("Thunderstorm", "cloud.bolt.fill")
-        case 96, 99:    return ("Thunderstorm + Hail", "cloud.bolt.rain.fill")
+        case 96:        return ("Thunderstorm + Light Hail", "cloud.bolt.rain.fill")
+        case 99:        return ("Thunderstorm + Hail", "cloud.bolt.rain.fill")
         default:        return ("Unknown", "questionmark.circle")
         }
     }

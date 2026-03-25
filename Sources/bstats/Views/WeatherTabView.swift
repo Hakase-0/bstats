@@ -100,7 +100,7 @@ struct WeatherTabView: View {
                 detailCell(icon: "sun.max.fill", color: .yellow, label: "UV Index", value: uvDescription(w.uvIndex))
             }
             if settings.showPressure {
-                detailCell(icon: "barometer", color: .gray, label: "Pressure", value: settings.pressureUnit.format(w.pressure))
+                detailCell(icon: pressureGaugeIcon(w.pressure), color: .gray, label: "Pressure", value: settings.pressureUnit.format(w.pressure))
             }
             if settings.showVisibility {
                 detailCell(icon: "eye", color: .blue, label: "Visibility", value: settings.visibilityUnit.format(w.visibility))
@@ -217,6 +217,20 @@ struct WeatherTabView: View {
     }
 
     // MARK: - Weather Icon
+
+    private func pressureGaugeIcon(_ hPa: Double) -> String {
+        let w = weather.weather
+        let expectedPressure = 1013.25 * pow(1 - 0.0000225577 * w.elevation, 5.25588)
+        let deviation = hPa - expectedPressure
+        let pct = (deviation + 30) / 60
+        switch pct {
+        case ..<0.15:       return "gauge.with.dots.needle.0percent"
+        case 0.15..<0.40:   return "gauge.with.dots.needle.33percent"
+        case 0.40..<0.60:   return "gauge.with.dots.needle.50percent"
+        case 0.60..<0.80:   return "gauge.with.dots.needle.67percent"
+        default:            return "gauge.with.dots.needle.100percent"
+        }
+    }
 
     @ViewBuilder
     private func weatherIcon(_ systemName: String, code: Int, size: CGFloat) -> some View {

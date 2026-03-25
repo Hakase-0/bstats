@@ -636,11 +636,11 @@ struct DraggableFanCurveChart: View {
                 // Grid
                 gridLines(in: geo.size)
 
-                if sorted.count >= 2 {
+                if sorted.count >= 2, let first = sorted.first, let last = sorted.last {
                     // Filled area
                     Path { path in
                         path.move(to: CGPoint(
-                            x: xFor(sorted.first!.temperature, in: geo.size),
+                            x: xFor(first.temperature, in: geo.size),
                             y: geo.size.height
                         ))
                         for pt in sorted {
@@ -650,7 +650,7 @@ struct DraggableFanCurveChart: View {
                             ))
                         }
                         path.addLine(to: CGPoint(
-                            x: xFor(sorted.last!.temperature, in: geo.size),
+                            x: xFor(last.temperature, in: geo.size),
                             y: geo.size.height
                         ))
                         path.closeSubpath()
@@ -675,8 +675,9 @@ struct DraggableFanCurveChart: View {
                     .stroke(theme.accent, lineWidth: 2)
                 }
 
-                // Draggable points
-                ForEach(points) { pt in
+                // Draggable points — use Array(points) to snapshot the array,
+                // preventing SwiftUI from seeing identity changes mid-layout.
+                ForEach(Array(points)) { pt in
                     let cx = xFor(pt.temperature, in: geo.size)
                     let cy = yFor(pt.fanPercent, in: geo.size)
                     let isDragging = draggingId == pt.id

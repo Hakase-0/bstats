@@ -76,27 +76,45 @@ struct MainPopoverView: View {
             Divider()
 
             ScrollView {
-                switch selectedTab {
-                case .overview:
-                    OverviewTabView(snapshot: aggregator.latestSnapshot)
-                case .cpu:
-                    CPUTabView(snapshot: aggregator.latestSnapshot)
-                case .memory:
-                    MemoryTabView(snapshot: aggregator.latestSnapshot)
-                case .gpu:
-                    GPUTabView(snapshot: aggregator.latestSnapshot)
-                case .network:
-                    NetworkTabView(snapshot: aggregator.latestSnapshot)
-                case .mlx:
-                    MLXTabView(snapshot: aggregator.latestSnapshot)
-                case .bluetooth:
-                    BluetoothTabView(snapshot: aggregator.latestSnapshot)
-                case .weather:
-                    WeatherTabView()
-                case .fanControl:
+                // FanControlView and PrivacyTabView use @ObservedObject with singletons.
+                // Destroying/recreating them on every tab switch causes crashes because
+                // the ObservableObject publisher can fire during view teardown.
+                // Solution: keep them alive via ZStack+opacity instead of switch.
+                ZStack {
+                    // Lightweight tabs — safe to recreate on every switch
+                    switch selectedTab {
+                    case .overview:
+                        OverviewTabView(snapshot: aggregator.latestSnapshot)
+                    case .cpu:
+                        CPUTabView(snapshot: aggregator.latestSnapshot)
+                    case .memory:
+                        MemoryTabView(snapshot: aggregator.latestSnapshot)
+                    case .gpu:
+                        GPUTabView(snapshot: aggregator.latestSnapshot)
+                    case .network:
+                        NetworkTabView(snapshot: aggregator.latestSnapshot)
+                    case .mlx:
+                        MLXTabView(snapshot: aggregator.latestSnapshot)
+                    case .bluetooth:
+                        BluetoothTabView(snapshot: aggregator.latestSnapshot)
+                    case .weather:
+                        WeatherTabView()
+                    case .fanControl:
+                        EmptyView() // handled below
+                    case .privacy:
+                        EmptyView() // handled below
+                    }
+
+                    // Heavy singleton-backed tabs — kept alive to prevent crashes
                     FanControlView()
-                case .privacy:
+                        .opacity(selectedTab == .fanControl ? 1 : 0)
+                        .allowsHitTesting(selectedTab == .fanControl)
+                        .frame(maxHeight: selectedTab == .fanControl ? .infinity : 0)
+
                     PrivacyTabView()
+                        .opacity(selectedTab == .privacy ? 1 : 0)
+                        .allowsHitTesting(selectedTab == .privacy)
+                        .frame(maxHeight: selectedTab == .privacy ? .infinity : 0)
                 }
             }
 

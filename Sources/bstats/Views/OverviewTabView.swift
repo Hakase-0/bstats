@@ -103,14 +103,34 @@ struct OverviewTabView: View {
 
             // Battery bar
             if settings.showBatteryBar, snapshot.batteryLevel > 0 {
-                MetricRow(
-                    icon: batteryIcon,
-                    label: "Battery",
-                    value: String(format: "%.0f%%", snapshot.batteryLevel),
-                    detail: batteryDetail,
-                    progress: snapshot.batteryLevel / 100.0,
-                    tint: batteryColor(snapshot.batteryLevel)
-                )
+                VStack(spacing: 4) {
+                    HStack(spacing: 6) {
+                        ZStack {
+                            Image(systemName: batteryIcon)
+                                .frame(width: 20)
+                                .foregroundColor(batteryColor(snapshot.batteryLevel))
+                            if snapshot.isCharging {
+                                Image(systemName: "bolt.fill")
+                                    .font(.system(size: 7, weight: .bold))
+                                    .foregroundColor(settings.theme.accent)
+                                    .offset(x: 0, y: 0)
+                            }
+                        }
+                        Text("Battery")
+                            .font(.callout)
+                        Spacer()
+                        HStack(spacing: 8) {
+                            Text(String(format: "%.0f%%", snapshot.batteryLevel))
+                                .font(.callout.monospacedDigit().bold())
+                            Text(batteryDetail)
+                                .font(.callout.monospacedDigit())
+                                .foregroundColor(.secondary)
+                        }
+                    }
+                    ProgressView(value: min(max(snapshot.batteryLevel / 100.0, 0), 1))
+                        .tint(batteryColor(snapshot.batteryLevel))
+                }
+                .padding(.horizontal, 4)
             }
 
             // Fans
@@ -212,13 +232,11 @@ struct OverviewTabView: View {
 
     private var batteryIcon: String {
         let level = snapshot.batteryLevel
-        let base: String
-        if level <= 10 { base = "battery.0" }
-        else if level <= 37 { base = "battery.25" }
-        else if level <= 62 { base = "battery.50" }
-        else if level <= 87 { base = "battery.75" }
-        else { base = "battery.100" }
-        return snapshot.isCharging ? "\(base).bolt" : base
+        if level <= 10 { return "battery.0percent" }
+        else if level <= 37 { return "battery.25percent" }
+        else if level <= 62 { return "battery.50percent" }
+        else if level <= 87 { return "battery.75percent" }
+        else { return "battery.100percent" }
     }
 
     private var batteryDetail: String {
@@ -250,8 +268,7 @@ struct OverviewTabView: View {
             HStack(spacing: 6) {
                 Image(systemName: w.conditionIcon)
                     .font(.system(size: 18))
-                    .symbolRenderingMode(.hierarchical)
-                    .foregroundStyle(weatherIconColor(w.conditionCode))
+                    .symbolRenderingMode(.multicolor)
                     .frame(width: 22)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(w.conditionText)
@@ -320,7 +337,7 @@ struct OverviewTabView: View {
                                        value: settings.visibilityUnit.format(w.visibility)))
         }
         if settings.showPressure {
-            extras.append(WeatherExtra(label: "hpa", icon: "gauge.with.needle",
+            extras.append(WeatherExtra(label: "hpa", icon: pressureGaugeIcon(w.pressure),
                                        value: settings.pressureUnit.format(w.pressure)))
         }
         if settings.showDewPoint {
@@ -334,6 +351,26 @@ struct OverviewTabView: View {
                                        value: "\(fmt.string(from: rise))–\(fmt.string(from: set))"))
         }
         return extras
+    }
+
+    /// Dynamic gauge icon based on actual barometric pressure, adjusted for location elevation.
+    /// Uses the barometric formula to compute expected surface pressure at the location's
+    /// elevation, then maps deviation from normal to the gauge needle position.
+    private func pressureGaugeIcon(_ hPa: Double) -> String {
+        let w = weather.weather
+        // Expected surface pressure at this elevation (barometric formula approximation)
+        // Sea level standard: 1013.25 hPa, drops ~12 hPa per 100m elevation
+        let expectedPressure = 1013.25 * pow(1 - 0.0000225577 * w.elevation, 5.25588)
+        // Typical deviation: ±30 hPa from expected
+        let deviation = hPa - expectedPressure  // negative = low pressure, positive = high
+        let pct = (deviation + 30) / 60  // maps -30..+30 to 0..1
+        switch pct {
+        case ..<0.15:       return "gauge.with.dots.needle.0percent"
+        case 0.15..<0.40:   return "gauge.with.dots.needle.33percent"
+        case 0.40..<0.60:   return "gauge.with.dots.needle.50percent"
+        case 0.60..<0.80:   return "gauge.with.dots.needle.67percent"
+        default:            return "gauge.with.dots.needle.100percent"
+        }
     }
 
     private func weatherIconColor(_ code: Int) -> Color {
