@@ -42,6 +42,13 @@ class StatusBarController: NSObject, ObservableObject {
             }
             .store(in: &cancellables)
 
+        // Detect popover closing via transient behavior (click outside)
+        NotificationCenter.default.publisher(for: NSPopover.didCloseNotification, object: popover)
+            .sink { [weak self] _ in
+                self?.aggregator.setPopoverVisible(false)
+            }
+            .store(in: &cancellables)
+
         // React to close-on-click-outside setting changes
         // Use a debounce to avoid constant popover behavior changes
         settings.objectWillChange
@@ -529,10 +536,12 @@ class StatusBarController: NSObject, ObservableObject {
     @objc func togglePopover(_ sender: AnyObject?) {
         if popover.isShown {
             popover.performClose(sender)
+            aggregator.setPopoverVisible(false)
         } else if let button = statusItem.button {
             // Activate BEFORE showing so the popover renders with active colors on the first frame
             NSApp.activate(ignoringOtherApps: true)
             popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+            aggregator.setPopoverVisible(true)
             // Ensure the popover window is key so SwiftUI accent colors render correctly
             popover.contentViewController?.view.window?.makeKey()
 

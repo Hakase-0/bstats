@@ -110,10 +110,14 @@ struct OverviewTabView: View {
                                 .frame(width: 20)
                                 .foregroundColor(batteryColor(snapshot.batteryLevel))
                             if snapshot.isCharging {
+                                // Dark outline for contrast (like Apple's native icon)
                                 Image(systemName: "bolt.fill")
-                                    .font(.system(size: 7, weight: .bold))
-                                    .foregroundColor(settings.theme.accent)
-                                    .offset(x: 0, y: 0)
+                                    .font(.system(size: 11, weight: .black))
+                                    .foregroundColor(Color(nsColor: .windowBackgroundColor))
+                                // Bolt in battery color on top
+                                Image(systemName: "bolt.fill")
+                                    .font(.system(size: 9, weight: .bold))
+                                    .foregroundColor(batteryColor(snapshot.batteryLevel))
                             }
                         }
                         Text("Battery")
@@ -325,8 +329,12 @@ struct OverviewTabView: View {
     private func weatherExtras(_ w: WeatherData) -> [WeatherExtra] {
         var extras: [WeatherExtra] = []
         if settings.showFeelsLike {
-            extras.append(WeatherExtra(label: "feels", icon: "thermometer.variable",
-                                       value: settings.formatTemp(w.feelsLike)))
+            // Only show feels-like when it differs notably from actual (≥2° difference)
+            let diff = abs(w.feelsLike - w.temperature)
+            if diff >= 2 {
+                extras.append(WeatherExtra(label: "feels", icon: tempIcon(w.feelsLike),
+                                           value: "Feels \(settings.formatTemp(w.feelsLike))"))
+            }
         }
         if settings.showUVIndex {
             extras.append(WeatherExtra(label: "uv", icon: "sun.max.fill",
@@ -351,6 +359,17 @@ struct OverviewTabView: View {
                                        value: "\(fmt.string(from: rise))–\(fmt.string(from: set))"))
         }
         return extras
+    }
+
+    /// Dynamic thermometer icon based on temperature value.
+    private func tempIcon(_ tempC: Double) -> String {
+        switch tempC {
+        case ..<0:    return "thermometer.snowflake"
+        case 0..<10:  return "thermometer.low"
+        case 10..<25: return "thermometer.medium"
+        case 25..<35: return "thermometer.high"
+        default:      return "thermometer.sun.fill"
+        }
     }
 
     /// Dynamic gauge icon based on actual barometric pressure, adjusted for location elevation.

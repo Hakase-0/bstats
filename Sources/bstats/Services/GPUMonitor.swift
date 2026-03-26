@@ -91,7 +91,8 @@ class GPUMonitor {
         let family = describeGPUFamily(device)
         let fps = readDisplayFPS()
 
-        startGPUSample()
+        // GPU sampling is now triggered externally by MonitorAggregator
+        // to allow throttling. Don't start it on every read().
         let topProcs = readGPUProcesses()
 
         return GPUInfo(
@@ -248,7 +249,13 @@ class GPUMonitor {
     print(t > 0 ? String(format: "%.1f", Double(busy)/Double(t)*100) : "0")
     """
 
-    private func startGPUSample() {
+    /// Trigger an IOReport GPU utilization sample. Called externally by MonitorAggregator
+    /// on a throttled schedule (every 3 polls) to reduce subprocess spawning overhead.
+    func startSample() {
+        startGPUSampleInternal()
+    }
+
+    private func startGPUSampleInternal() {
         guard !isPolling else { return }
         isPolling = true
 
