@@ -188,6 +188,11 @@ class SettingsManager: ObservableObject {
     @AppStorage("graphBackground") var graphBackground: GraphBackground = .defaultBg
     @AppStorage("themePreset") var themePreset: ThemePreset = .purple
     @AppStorage("useSecondaryColors") var useSecondaryColors: Bool = true
+    @AppStorage("rgbCycleSpeed") var rgbCycleSpeed: Double = 3.0  // seconds per full cycle
+
+    /// Current hue for RGB cycling mode (0.0–1.0), updated by timer
+    @Published var rgbHue: Double = 0.0
+    private var rgbTimer: Timer?
 
     // Custom theme hex colors
     @AppStorage("customAccent")    var customAccent: String = "9966FF"
@@ -199,6 +204,9 @@ class SettingsManager: ObservableObject {
 
     /// The active color theme. Use `settings.theme.accent`, etc. in views.
     var theme: ColorTheme {
+        if themePreset == .rgb {
+            return ColorTheme.rgbTheme(hue: rgbHue)
+        }
         if themePreset == .custom {
             return ColorTheme(
                 accent:         Color(hex: customAccent),
@@ -212,6 +220,20 @@ class SettingsManager: ObservableObject {
             )
         }
         return themePreset.theme
+    }
+
+    /// Start/stop RGB cycling timer based on current theme.
+    func updateRGBTimer() {
+        rgbTimer?.invalidate()
+        rgbTimer = nil
+        guard themePreset == .rgb else { return }
+        // Update hue 30 times per second for smooth cycling
+        let interval = 1.0 / 30.0
+        let step = interval / max(rgbCycleSpeed, 0.5)
+        rgbTimer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            self.rgbHue = fmod(self.rgbHue + step, 1.0)
+        }
     }
 
     /// Returns secondary color or accent if secondary colors are disabled.

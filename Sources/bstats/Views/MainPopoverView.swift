@@ -122,6 +122,7 @@ struct MainPopoverView: View {
             footerView
         }
         .accentColor(settings.theme.accent)
+        .preferredColorScheme(.dark)
         .frame(width: 520, height: 580)
         .background(Color(nsColor: .windowBackgroundColor).opacity(0.92))
         .overlay(

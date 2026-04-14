@@ -35,6 +35,7 @@ enum ThemePreset: String, Codable, CaseIterable, Identifiable {
     case orange
     case pink
     case mono
+    case rgb
     case custom
 
     var id: String { rawValue }
@@ -47,6 +48,7 @@ enum ThemePreset: String, Codable, CaseIterable, Identifiable {
         case .orange: return "Ember"
         case .pink:   return "Rose"
         case .mono:   return "Mono"
+        case .rgb:    return "RGB"
         case .custom: return "Custom"
         }
     }
@@ -125,10 +127,34 @@ enum ThemePreset: String, Codable, CaseIterable, Identifiable {
                 muted:          Color(white: 0.45),
                 backgroundTint: Color.clear
             )
+        case .rgb:
+            // Placeholder — the actual hue is driven by RGBThemeTimer in SettingsManager
+            return ColorTheme.rgbTheme(hue: 0.0)
         case .custom:
             // Placeholder — SettingsManager provides the actual custom colors
             return ThemePreset.purple.theme
         }
+    }
+}
+
+extension ColorTheme {
+    /// Generate a theme from a single hue value (0.0–1.0), used by the RGB cycling mode.
+    static func rgbTheme(hue: Double) -> ColorTheme {
+        let accent    = Color(hue: hue, saturation: 0.75, brightness: 0.95)
+        let secondary = Color(hue: fmod(hue + 0.08, 1.0), saturation: 0.65, brightness: 0.90)
+        let tertiary  = Color(hue: fmod(hue + 0.92, 1.0), saturation: 0.60, brightness: 0.85)
+        let muted     = Color(hue: hue, saturation: 0.20, brightness: 0.55)
+        let bgTint    = Color(hue: hue, saturation: 0.30, brightness: 0.40).opacity(0.04)
+        return ColorTheme(
+            accent:         accent,
+            secondary:      secondary,
+            tertiary:       tertiary,
+            success:        universalSuccess,
+            warning:        universalWarning,
+            danger:         universalDanger,
+            muted:          muted,
+            backgroundTint: bgTint
+        )
     }
 }
 

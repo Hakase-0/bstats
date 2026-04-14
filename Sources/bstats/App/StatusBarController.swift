@@ -548,7 +548,6 @@ class StatusBarController: NSObject, ObservableObject {
             // Override the window's appearance to prevent dimming when unfocused
             if let window = popover.contentViewController?.view.window {
                 window.appearance = NSAppearance(named: .darkAqua)
-                // Force the window to always render as active
                 window.isOpaque = false
             }
         }

@@ -13,6 +13,13 @@ struct OverviewTabView: View {
                 Divider()
             }
 
+            // CPU history graph
+            if settings.showCPUGraph {
+                graphSection(title: "CPU History", data: snapshot.cpuHistory) { v in
+                    String(format: "%.0f%%", v)
+                }
+            }
+
             // CPU bar
             if settings.showCPUBar {
                 MetricRow(
@@ -25,9 +32,9 @@ struct OverviewTabView: View {
                 )
             }
 
-            // CPU history graph
-            if settings.showCPUGraph {
-                graphSection(title: "CPU History", data: snapshot.cpuHistory) { v in
+            // GPU history graph
+            if settings.showGPUGraph {
+                graphSection(title: "GPU History", data: snapshot.gpuHistory) { v in
                     String(format: "%.0f%%", v)
                 }
             }
@@ -44,9 +51,9 @@ struct OverviewTabView: View {
                 )
             }
 
-            // GPU history graph
-            if settings.showGPUGraph {
-                graphSection(title: "GPU History", data: snapshot.gpuHistory) { v in
+            // Memory history graph
+            if settings.showMemoryGraph {
+                graphSection(title: "Memory History", data: snapshot.memoryHistory) { v in
                     String(format: "%.0f%%", v)
                 }
             }
@@ -63,13 +70,6 @@ struct OverviewTabView: View {
                     progress: memPct / 100.0,
                     tint: colorForUsage(memPct)
                 )
-            }
-
-            // Memory history graph
-            if settings.showMemoryGraph {
-                graphSection(title: "Memory History", data: snapshot.memoryHistory) { v in
-                    String(format: "%.0f%%", v)
-                }
             }
 
             // Disk bar
@@ -228,9 +228,10 @@ struct OverviewTabView: View {
     }
 
     private func batteryColor(_ pct: Double) -> Color {
+        // In RGB mode, always use the cycling accent color
+        if settings.themePreset == .rgb { return settings.theme.accent }
         if pct < 20 { return settings.theme.danger }
         if pct < 50 { return settings.theme.warning }
-        // Charging: use secondary accent, not charging: use primary accent
         return snapshot.isCharging ? settings.effectiveSecondary : settings.theme.accent
     }
 

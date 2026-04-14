@@ -57,6 +57,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         )
 
         self.monitorAggregator = monitorAggregator
+
+        // Start RGB cycling timer if theme is set to RGB
+        settingsManager.updateRGBTimer()
         monitorAggregator.startPolling(interval: settingsManager.updateInterval)
         weatherService.startMonitoring(settings: settingsManager)
 

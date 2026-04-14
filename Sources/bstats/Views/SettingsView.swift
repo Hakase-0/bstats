@@ -391,20 +391,79 @@ struct SettingsView: View {
                         Picker("", selection: $settings.themePreset) {
                             ForEach(ThemePreset.allCases) { preset in
                                 HStack(spacing: 6) {
-                                    Circle()
-                                        .fill(preset.theme.accent)
-                                        .frame(width: 8, height: 8)
+                                    if preset == .rgb {
+                                        // Rainbow swatch
+                                        RoundedRectangle(cornerRadius: 4)
+                                            .fill(
+                                                AngularGradient(
+                                                    colors: [.red, .yellow, .green, .cyan, .blue, .purple, .red],
+                                                    center: .center
+                                                )
+                                            )
+                                            .frame(width: 8, height: 8)
+                                    } else {
+                                        Circle()
+                                            .fill(preset.theme.accent)
+                                            .frame(width: 8, height: 8)
+                                    }
                                     Text(preset.displayName)
                                 }
                                 .tag(preset)
                             }
                         }
                         .labelsHidden()
+                        .onChange(of: settings.themePreset) { _, _ in
+                            settings.updateRGBTimer()
+                        }
                     }
 
                     Divider()
 
-                    if settings.themePreset == .custom {
+                    if settings.themePreset == .rgb {
+                        // Live cycling preview bar
+                        HStack(spacing: 6) {
+                            Text("Preview")
+                                .font(.body)
+                            Spacer()
+                            ForEach(0..<6, id: \.self) { i in
+                                let hueOffset = Double(i) * 0.08
+                                RoundedRectangle(cornerRadius: 3)
+                                    .fill(Color(hue: fmod(settings.rgbHue + hueOffset, 1.0),
+                                                saturation: 0.75, brightness: 0.95))
+                                    .frame(width: 22, height: 14)
+                            }
+                        }
+                        .padding(.vertical, 4)
+
+                        HStack(spacing: 10) {
+                            Slider(value: $settings.rgbCycleSpeed, in: 1...120, step: 1)
+                                .tint(settings.theme.accent)
+                                .onChange(of: settings.rgbCycleSpeed) { _, _ in
+                                    settings.updateRGBTimer()
+                                }
+
+                            HStack(spacing: 2) {
+                                TextField("", value: $settings.rgbCycleSpeed, formatter: {
+                                    let f = NumberFormatter()
+                                    f.numberStyle = .decimal
+                                    f.minimumFractionDigits = 0
+                                    f.maximumFractionDigits = 0
+                                    f.minimum = 1
+                                    f.maximum = 120
+                                    return f
+                                }())
+                                .textFieldStyle(.roundedBorder)
+                                .font(.system(size: 11, design: .monospaced))
+                                .frame(width: 42)
+                                .multilineTextAlignment(.trailing)
+                                .onSubmit { settings.updateRGBTimer() }
+
+                                Text("s")
+                                    .font(.system(size: 11))
+                                    .foregroundColor(.secondary)
+                            }
+                        }
+                    } else if settings.themePreset == .custom {
                         // Editable color swatches for custom theme
                         customThemeEditor
                     } else {
@@ -734,7 +793,7 @@ struct SettingsView: View {
                 content()
             }
             .padding(.horizontal, 12)
-            .padding(.vertical, 8)
+            .padding(.vertical, 4)
             .background(Color(nsColor: .controlBackgroundColor))
             .clipShape(RoundedRectangle(cornerRadius: 8))
         }
