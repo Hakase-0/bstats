@@ -311,6 +311,8 @@ class SystemMonitor {
     }
     """
 
+    private var freqHelperCompileAttempted = false
+
     func compileCPUFreqHelper() {
         let srcPath = "/tmp/bstats_cpufreq_helper.swift"
         let binPath = "/tmp/bstats_cpufreq_helper"
@@ -394,7 +396,13 @@ class SystemMonitor {
 
         freqQueue.async { [weak self] in
             defer { DispatchQueue.main.async { self?.isFreqPolling = false } }
-            guard let self, let helper = self.cpuFreqHelperPath else { return }
+            guard let self else { return }
+            // Compile lazily on first use, off the main thread
+            if self.cpuFreqHelperPath == nil && !self.freqHelperCompileAttempted {
+                self.freqHelperCompileAttempted = true
+                self.compileCPUFreqHelper()
+            }
+            guard let helper = self.cpuFreqHelperPath else { return }
 
             let proc = Process()
             proc.executableURL = URL(fileURLWithPath: helper)
@@ -440,112 +448,100 @@ class SystemMonitor {
         return cachedCoreFreqGHz
     }
 
-    // MARK: - Top CPU Processes
+    // MARK: - Top Processes (CPU + Memory in a single pass)
 
-    /// Previous per-process CPU times for delta calculation
+    /// Previous per-process CPU ticks for delta calculation
     private var previousProcessCPU: [pid_t: UInt64] = [:]
     private var previousProcessCPUTimestamp: Date?
+    /// Reused PID buffer — avoids reallocating ~700 entries every poll
+    private var pidBuffer: [pid_t] = []
+    /// pid → name cache (names are only resolved for the handful of rows we show)
+    private var nameCache: [pid_t: String] = [:]
+    private lazy var ticksToNanos: Double = {
+        var tb = mach_timebase_info_data_t()
+        mach_timebase_info(&tb)
+        return Double(tb.numer) / Double(tb.denom)
+    }()
 
-    func readTopCPUProcesses(limit: Int = 10) -> [ProcessCPUInfo] {
-        let bufferSize = proc_listallpids(nil, 0)
-        guard bufferSize > 0 else { return [] }
-
-        var pids = [pid_t](repeating: 0, count: Int(bufferSize) / MemoryLayout<pid_t>.size)
-        let actualSize = proc_listallpids(&pids, Int32(pids.count * MemoryLayout<pid_t>.size))
-        guard actualSize > 0 else { return [] }
+    /// One enumeration of all PIDs with one proc_pidinfo call each, producing both
+    /// the top-CPU and top-memory lists. Previously this was two full passes, each
+    /// calling proc_name (and allocating a 1 KB buffer) for every process.
+    func readTopProcesses(limit: Int = 10) -> (cpu: [ProcessCPUInfo], memory: [ProcessMemoryInfo]) {
+        let needed = Int(proc_listallpids(nil, 0))
+        guard needed > 0 else { return ([], []) }
+        let capacity = needed + 32
+        if pidBuffer.count < capacity { pidBuffer = [pid_t](repeating: 0, count: capacity) }
+        let pidCount = Int(pidBuffer.withUnsafeMutableBufferPointer {
+            proc_listallpids($0.baseAddress, Int32($0.count * MemoryLayout<pid_t>.size))
+        })
+        guard pidCount > 0 else { return ([], []) }
 
         let now = Date()
         let elapsed = previousProcessCPUTimestamp.map { now.timeIntervalSince($0) } ?? 0
 
-        // Get Mach timebase for converting ticks to nanoseconds
-        var timebaseInfo = mach_timebase_info_data_t()
-        mach_timebase_info(&timebaseInfo)
-        let ticksToNanos = Double(timebaseInfo.numer) / Double(timebaseInfo.denom)
-
-        let pidCount = Int(actualSize) / MemoryLayout<pid_t>.size
-        var processes: [ProcessCPUInfo] = []
+        var cpuRows: [(pid: pid_t, usage: Double, threads: Int32)] = []
+        var memRows: [(pid: pid_t, resident: UInt64)] = []
+        cpuRows.reserveCapacity(64)
+        memRows.reserveCapacity(pidCount)
         var currentCPU: [pid_t: UInt64] = [:]
+        currentCPU.reserveCapacity(pidCount)
 
-        for i in 0..<pidCount {
-            let pid = pids[i]
-            guard pid > 0 else { continue }
+        var taskInfo = proc_taskinfo()
+        let infoSize = Int32(MemoryLayout<proc_taskinfo>.size)
 
-            var taskInfo = proc_taskinfo()
-            let infoSize = Int32(MemoryLayout<proc_taskinfo>.size)
-            let result = proc_pidinfo(pid, PROC_PIDTASKINFO, 0, &taskInfo, infoSize)
-            guard result == infoSize else { continue }
+        for i in 0..<min(pidCount, pidBuffer.count) {
+            let pid = pidBuffer[i]
+            guard pid > 0,
+                  proc_pidinfo(pid, PROC_PIDTASKINFO, 0, &taskInfo, infoSize) == infoSize else { continue }
 
-            let totalTicks = taskInfo.pti_total_user + taskInfo.pti_total_system
+            if taskInfo.pti_resident_size > 0 {
+                memRows.append((pid, taskInfo.pti_resident_size))
+            }
+
+            let totalTicks = taskInfo.pti_total_user &+ taskInfo.pti_total_system
             guard totalTicks > 0 else { continue }
             currentCPU[pid] = totalTicks
+            // PID reused by a new process (CPU time went backwards) — forget stale name
+            if let prev = previousProcessCPU[pid], totalTicks < prev { nameCache[pid] = nil }
 
-            // Need previous sample to compute delta
-            guard elapsed > 0, let prevTicks = previousProcessCPU[pid] else { continue }
-            let deltaTicks = totalTicks.subtractingReportingOverflow(prevTicks).partialValue
-            guard deltaTicks > 0 else { continue }
-
-            var nameBuffer = [CChar](repeating: 0, count: Int(MAXPATHLEN))
-            proc_name(pid, &nameBuffer, UInt32(nameBuffer.count))
-            let name = String(cString: nameBuffer)
-            guard !name.isEmpty else { continue }
-
-            // Convert tick delta to seconds, then divide by elapsed wall-clock time
-            let cpuSeconds = Double(deltaTicks) * ticksToNanos / 1_000_000_000.0
-            let cpuUsage = (cpuSeconds / elapsed) * 100.0
-
-            processes.append(ProcessCPUInfo(
-                pid: pid,
-                name: name,
-                cpuUsage: cpuUsage,
-                threadCount: Int(taskInfo.pti_threadnum)
-            ))
+            guard elapsed > 0, let prev = previousProcessCPU[pid], totalTicks > prev else { continue }
+            let cpuSeconds = Double(totalTicks - prev) * ticksToNanos / 1_000_000_000.0
+            cpuRows.append((pid, cpuSeconds / elapsed * 100.0, taskInfo.pti_threadnum))
         }
 
         previousProcessCPU = currentCPU
         previousProcessCPUTimestamp = now
 
-        processes.sort { $0.cpuUsage > $1.cpuUsage }
-        return Array(processes.prefix(limit))
-    }
+        // Partial work: only the top `limit` need names
+        cpuRows.sort { $0.usage > $1.usage }
+        memRows.sort { $0.resident > $1.resident }
 
-    // MARK: - Top Memory Processes
-
-    func readTopMemoryProcesses(limit: Int = 10) -> [ProcessMemoryInfo] {
-        // Use proc_listallpids to get all PIDs, then read memory info for each
-        let bufferSize = proc_listallpids(nil, 0)
-        guard bufferSize > 0 else { return [] }
-
-        var pids = [pid_t](repeating: 0, count: Int(bufferSize) / MemoryLayout<pid_t>.size)
-        let actualSize = proc_listallpids(&pids, Int32(pids.count * MemoryLayout<pid_t>.size))
-        guard actualSize > 0 else { return [] }
-
-        let pidCount = Int(actualSize) / MemoryLayout<pid_t>.size
-        var processes: [ProcessMemoryInfo] = []
-
-        for i in 0..<pidCount {
-            let pid = pids[i]
-            guard pid > 0 else { continue }
-
-            var taskInfo = proc_taskinfo()
-            let infoSize = Int32(MemoryLayout<proc_taskinfo>.size)
-            let result = proc_pidinfo(pid, PROC_PIDTASKINFO, 0, &taskInfo, infoSize)
-            guard result == infoSize else { continue }
-
-            let resident = UInt64(taskInfo.pti_resident_size)
-            guard resident > 0 else { continue }
-
-            // Get process name
-            var nameBuffer = [CChar](repeating: 0, count: Int(MAXPATHLEN))
-            proc_name(pid, &nameBuffer, UInt32(nameBuffer.count))
-            let name = String(cString: nameBuffer)
-            guard !name.isEmpty else { continue }
-
-            processes.append(ProcessMemoryInfo(pid: pid, name: name, memory: resident))
+        var cpu: [ProcessCPUInfo] = []
+        for row in cpuRows where cpu.count < limit {
+            guard let name = processName(row.pid) else { continue }
+            cpu.append(ProcessCPUInfo(pid: row.pid, name: name, cpuUsage: row.usage, threadCount: Int(row.threads)))
+        }
+        var mem: [ProcessMemoryInfo] = []
+        for row in memRows where mem.count < limit {
+            guard let name = processName(row.pid) else { continue }
+            mem.append(ProcessMemoryInfo(pid: row.pid, name: name, memory: row.resident))
         }
 
-        // Sort by memory descending and take top N
-        processes.sort { $0.memory > $1.memory }
-        return Array(processes.prefix(limit))
+        // Drop cache entries for exited processes
+        if nameCache.count > 256 {
+            nameCache = nameCache.filter { currentCPU[$0.key] != nil }
+        }
+        return (cpu, mem)
+    }
+
+    private func processName(_ pid: pid_t) -> String? {
+        if let cached = nameCache[pid] { return cached }
+        var buf = [CChar](repeating: 0, count: 256)
+        guard proc_name(pid, &buf, UInt32(buf.count)) > 0 else { return nil }
+        let name = String(cString: buf)
+        guard !name.isEmpty else { return nil }
+        nameCache[pid] = name
+        return name
     }
 
     // MARK: - Disk

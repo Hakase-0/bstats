@@ -2,6 +2,8 @@ import SwiftUI
 
 struct PrivacyTabView: View {
     @EnvironmentObject var settings: SettingsManager
+    /// This view stays mounted (see MainPopoverView), so only scan while it's on screen
+    var isActive: Bool = true
     @State private var snapshot = PrivacySnapshot()
     @State private var expandedApp: String?
     @State private var expandedPermission: String?
@@ -35,8 +37,12 @@ struct PrivacyTabView: View {
             }
         }
         .padding(12)
-        .onAppear { refresh() }
-        .onReceive(refreshTimer) { _ in refresh() }
+        .onChange(of: isActive, initial: true) { _, active in
+            if active { refresh() }
+        }
+        .onReceive(refreshTimer) { _ in
+            if isActive { refresh() }
+        }
     }
 
     private func refresh() {

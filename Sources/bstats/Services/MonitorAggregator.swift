@@ -2,7 +2,11 @@ import Foundation
 import Combine
 
 class MonitorAggregator: ObservableObject {
-    @Published var latestSnapshot = SystemSnapshot()
+    /// Drives the SwiftUI popover. Only published while the popover is open —
+    /// otherwise the hidden view tree would re-layout on every update.
+    @Published private(set) var latestSnapshot = SystemSnapshot()
+    /// Drives the menu bar (plain Combine, no SwiftUI invalidation).
+    let menuBarSnapshot = CurrentValueSubject<SystemSnapshot, Never>(SystemSnapshot())
 
     private let system: SystemMonitor
     private let gpu: GPUMonitor
@@ -29,23 +33,34 @@ class MonitorAggregator: ObservableObject {
 
     // Throttle counters — slow monitors run every Nth poll
     private var pollCount: UInt = 0
-    private let thermalEveryN: UInt = 5     // thermal/battery every 5 polls (~10s at 2s)
-    private let bluetoothEveryN: UInt = 10  // bluetooth every 10 polls (~20s)
+    private let thermalEveryN: UInt = 5     // thermal/battery every 5 polls
+    private let bluetoothEveryN: UInt = 5   // bluetooth every 5 polls — Bluetooth tab only
     private let mlxEveryN: UInt = 5         // MLX every 5 polls
-    private let freqEveryN: UInt = 5        // CPU frequency every 5 polls (~10s) — spawns subprocess
-    private let gpuSampleEveryN: UInt = 3   // GPU IOReport every 3 polls (~6s) — spawns subprocess
-    private let nettopEveryN: UInt = 3      // nettop every 3 polls (~6s) — spawns subprocess
-    private let privacyEveryN: UInt = 5     // Privacy scan every 5 polls (~10s)
-    private let gpuProcessEveryN: UInt = 5  // GPU process IORegistry every 5 polls
+    private let freqEveryN: UInt = 5        // CPU frequency every 5 polls — spawns subprocess
+    private let gpuSampleEveryN: UInt = 5   // GPU IOReport every 5 polls (~10s) — spawns subprocess
+    private let nettopEveryN: UInt = 2      // nettop every 2 polls (~4s) — Network tab only
+    private let gpuProcessEveryN: UInt = 2  // GPU process IORegistry every 2 polls — GPU tab only
 
     // Popover visibility — when closed, reduce polling frequency
     @Published var isPopoverVisible: Bool = false
-    private var backgroundPollInterval: TimeInterval = 5.0  // Slower when hidden
+    private var backgroundPollInterval: TimeInterval = 8.0  // Much slower when hidden
     private var foregroundPollInterval: TimeInterval = 2.0   // Normal when visible
     private var currentInterval: TimeInterval = 2.0
 
-    // Privacy monitor — only scan when privacy tab is active
-    var isPrivacyTabVisible: Bool = false
+    /// Which popover tab is on screen. Written on main, read on pollQueue —
+    /// always mutate through setActiveTab so reads stay on one queue.
+    private var activeTab: PopoverTab = .overview
+
+    func setActiveTab(_ tab: PopoverTab) {
+        pollQueue.async { self.activeTab = tab }
+    }
+
+    /// Whether a GPU widget is in the menu bar (then GPU % must be sampled even when hidden)
+    private var menuBarShowsGPU = false
+
+    func setMenuBarShowsGPU(_ shows: Bool) {
+        pollQueue.async { self.menuBarShowsGPU = shows }
+    }
 
     // Persistent history arrays — mutated in place instead of copy-on-append
     private var cpuHistory: [Double] = []
@@ -56,7 +71,7 @@ class MonitorAggregator: ObservableObject {
 
     // Menu bar rendering throttle — only publish every Nth snapshot when popover hidden
     private var menuBarUpdateCounter: UInt = 0
-    private let menuBarEveryN: UInt = 2  // Update menu bar every 2 polls when popover hidden
+    private let menuBarEveryN: UInt = 3  // Update menu bar every 3 polls when popover hidden (~24s)
 
     init(system: SystemMonitor, gpu: GPUMonitor, mlx: MLXMonitor,
          thermal: ThermalMonitor, network: NetworkMonitor, battery: BatteryMonitor,
@@ -72,17 +87,22 @@ class MonitorAggregator: ObservableObject {
 
     func startPolling(interval: TimeInterval) {
         foregroundPollInterval = interval
-        currentInterval = interval
 
         // Warmup read so CPU/network deltas have a baseline
         _ = system.readCPU()
         _ = network.read()
-        system.compileCPUFreqHelper()
 
+        // Popover starts closed → start at the background rate
+        currentInterval = backgroundPollInterval
+        scheduleTimer(interval: backgroundPollInterval, firstFire: 1.0)
+    }
+
+    private func scheduleTimer(interval: TimeInterval, firstFire: TimeInterval) {
         timer?.cancel()
-
         let source = DispatchSource.makeTimerSource(queue: pollQueue)
-        source.schedule(deadline: .now() + 1.0, repeating: interval, leeway: .milliseconds(100))
+        // Generous leeway when hidden lets macOS coalesce our wakeups with others
+        let leeway: DispatchTimeInterval = interval > foregroundPollInterval ? .seconds(1) : .milliseconds(100)
+        source.schedule(deadline: .now() + firstFire, repeating: interval, leeway: leeway)
         source.setEventHandler { [weak self] in
             self?.poll()
         }
@@ -94,20 +114,16 @@ class MonitorAggregator: ObservableObject {
     /// When popover is hidden, slow down to save power.
     func setPopoverVisible(_ visible: Bool) {
         let newInterval = visible ? foregroundPollInterval : backgroundPollInterval
-        guard newInterval != currentInterval else { return }
-        currentInterval = newInterval
-
-        timer?.cancel()
-        let source = DispatchSource.makeTimerSource(queue: pollQueue)
-        source.schedule(deadline: .now() + newInterval, repeating: newInterval, leeway: .milliseconds(200))
-        source.setEventHandler { [weak self] in
-            self?.poll()
+        if newInterval != currentInterval {
+            currentInterval = newInterval
+            // Poll right away on open so the popover isn't showing stale data
+            scheduleTimer(interval: newInterval, firstFire: visible ? 0.05 : newInterval)
         }
-        source.resume()
-        timer = source
 
         DispatchQueue.main.async {
             self.isPopoverVisible = visible
+            // Catch the popover up immediately with the newest data
+            if visible { self.latestSnapshot = self.menuBarSnapshot.value }
         }
     }
 
@@ -119,6 +135,7 @@ class MonitorAggregator: ObservableObject {
     private func poll() {
         pollCount &+= 1
         let popoverVisible = isPopoverVisible
+        let tab = activeTab
         var snapshot = SystemSnapshot()
 
         // ── Fast path: CPU (lightweight mach calls) ──
@@ -155,13 +172,15 @@ class MonitorAggregator: ObservableObject {
         snapshot.perCoreFreqPct = system.readPerCoreFrequencies()
 
         // CPU frequency: EXPENSIVE (spawns subprocess + 0.5s sleep)
-        // Only sample every 5 polls (~10s)
-        if pollCount % freqEveryN == 0 {
+        // Only sample every 5 polls, and skip entirely when popover hidden
+        if popoverVisible, tab == .cpu, pollCount % freqEveryN == 0 {
             system.startFrequencySample()
         }
 
         // GPU: read cached utilization (fast). IOReport sampling throttled.
-        let gpuInfo = gpu.read()
+        // Per-app GPU usage walks every AGXAccelerator client — GPU tab only
+        let gpuInfo = gpu.read(includeProcesses: popoverVisible && tab == .gpu
+                               && pollCount % gpuProcessEveryN == 0)
         snapshot.gpuUsage = gpuInfo.utilization
         snapshot.gpuMemoryUsed = gpuInfo.memoryUsed
         snapshot.gpuMemoryTotal = gpuInfo.memoryTotal
@@ -171,8 +190,9 @@ class MonitorAggregator: ObservableObject {
         snapshot.topGPUProcesses = gpuInfo.topProcesses
 
         // GPU IOReport sampling: EXPENSIVE (spawns subprocess + 0.5s sleep)
-        // Only trigger every 3 polls (~6s)
-        if pollCount % gpuSampleEveryN == 0 {
+        // Only trigger every 5 polls, and skip when popover hidden
+        let gpuOnScreen = popoverVisible ? (tab == .overview || tab == .gpu) : menuBarShowsGPU
+        if gpuOnScreen, pollCount % gpuSampleEveryN == 0 {
             gpu.startSample()
         }
 
@@ -196,8 +216,8 @@ class MonitorAggregator: ObservableObject {
         snapshot.timeToCharge = cachedBattery.timeToCharge
         snapshot.wattage = cachedBattery.wattage
 
-        // MLX: scans all processes, expensive
-        if pollCount % mlxEveryN == 0 {
+        // MLX: scans processes — only shown in the popover (Overview badge + MLX tab)
+        if popoverVisible, tab == .overview || tab == .mlx, pollCount % mlxEveryN == 0 {
             cachedMLX = mlx.read()
         }
         snapshot.mlxProcesses = cachedMLX.processes
@@ -241,25 +261,32 @@ class MonitorAggregator: ObservableObject {
 
         if shouldPublish {
             DispatchQueue.main.async { [weak self] in
-                self?.latestSnapshot = snapshot
+                guard let self else { return }
+                self.menuBarSnapshot.send(snapshot)
+                if self.isPopoverVisible { self.latestSnapshot = snapshot }
             }
         }
 
         // ── Kick off slow background work for next poll ──
         bgQueue.async { [weak self] in
             guard let self else { return }
-            let topCPU = self.system.readTopCPUProcesses()
-            let topMem = self.system.readTopMemoryProcesses()
 
-            // nettop: EXPENSIVE (spawns subprocess). Only every 3 polls.
-            var netInfo = self.cachedNet
-            if self.pollCount % self.nettopEveryN == 0 {
-                netInfo = self.network.read()
+            // Process lists are only shown on the CPU / Memory tabs
+            var topCPU = self.cachedTopCPU
+            var topMem = self.cachedTopMem
+            if popoverVisible, tab == .cpu || tab == .memory {
+                (topCPU, topMem) = self.system.readTopProcesses()
             }
 
-            // Bluetooth only every Nth poll
+            // Interface byte counters are cheap (getifaddrs) — every poll, so the
+            // menu bar network rate stays live. nettop (subprocess) only on Network tab.
+            let netInfo = self.network.read(includeProcesses: popoverVisible && tab == .network
+                                            && self.pollCount % self.nettopEveryN == 0)
+
+            // Bluetooth: Bluetooth tab only (it isn't shown anywhere else)
             var bt = self.cachedBluetooth
-            if self.pollCount % self.bluetoothEveryN == 0 {
+            if popoverVisible, tab == .bluetooth,
+               bt.isEmpty || self.pollCount % self.bluetoothEveryN == 0 {
                 bt = self.bluetooth.read()
             }
 

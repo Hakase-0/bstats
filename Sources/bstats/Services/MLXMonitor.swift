@@ -49,6 +49,15 @@ class MLXMonitor {
             let pid = procList[i].kp_proc.p_pid
             guard pid > 0 else { continue }
 
+            // Cheap prefilter on the 16-char process name already in kinfo_proc:
+            // MLX workloads run under a Python interpreter or an mlx_* entry point.
+            // This skips ~99% of processes before the expensive KERN_PROCARGS2 read.
+            let comm = withUnsafeBytes(of: procList[i].kp_proc.p_comm) { raw -> String in
+                let bytes = raw.prefix { $0 != 0 }
+                return String(decoding: bytes, as: UTF8.self).lowercased()
+            }
+            guard comm.contains("python") || comm.contains("mlx") else { continue }
+
             // Get the full command line for this process
             guard let cmdLine = getProcessCommandLine(pid: pid) else { continue }
 
@@ -105,19 +114,15 @@ class MLXMonitor {
         // Skip null terminators between exec path and argv
         while offset < size && buffer[offset] == 0 { offset += 1 }
 
-        // Read argv strings
-        var args: [String] = []
-        var currentArg = ""
+        // Read argv strings (decode whole slices instead of char-by-char appends)
         let maxArgs = min(Int(argc), 20) // Limit to first 20 args
-
+        var args: [String] = []
+        args.reserveCapacity(maxArgs)
         while offset < size && args.count < maxArgs {
-            if buffer[offset] == 0 {
-                args.append(currentArg)
-                currentArg = ""
-            } else {
-                currentArg += String(UnicodeScalar(buffer[offset]))
-            }
-            offset += 1
+            var end = offset
+            while end < size && buffer[end] != 0 { end += 1 }
+            args.append(String(decoding: buffer[offset..<end], as: UTF8.self))
+            offset = end + 1
         }
 
         return args.joined(separator: " ")

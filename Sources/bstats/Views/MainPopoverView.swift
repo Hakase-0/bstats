@@ -111,7 +111,7 @@ struct MainPopoverView: View {
                         .allowsHitTesting(selectedTab == .fanControl)
                         .frame(maxHeight: selectedTab == .fanControl ? .infinity : 0)
 
-                    PrivacyTabView()
+                    PrivacyTabView(isActive: selectedTab == .privacy && aggregator.isPopoverVisible)
                         .opacity(selectedTab == .privacy ? 1 : 0)
                         .allowsHitTesting(selectedTab == .privacy)
                         .frame(maxHeight: selectedTab == .privacy ? .infinity : 0)
@@ -130,6 +130,14 @@ struct MainPopoverView: View {
                 .stroke(settings.theme.accent.opacity(0.25), lineWidth: 1.5)
         )
         .clipShape(RoundedRectangle(cornerRadius: 10))
+        .onChange(of: selectedTab, initial: true) { _, tab in
+            // Let the aggregator skip work for tabs that aren't on screen
+            aggregator.setActiveTab(tab)
+            FanController.shared.isDisplayActive = tab == .fanControl && aggregator.isPopoverVisible
+        }
+        .onChange(of: aggregator.isPopoverVisible) { _, visible in
+            FanController.shared.isDisplayActive = selectedTab == .fanControl && visible
+        }
         .onChange(of: settings.visibleTabsJSON) { _, _ in
             // If the selected tab was hidden, jump to overview
             if !visibleTabs.contains(selectedTab) {

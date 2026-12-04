@@ -190,9 +190,12 @@ class SettingsManager: ObservableObject {
     @AppStorage("useSecondaryColors") var useSecondaryColors: Bool = true
     @AppStorage("rgbCycleSpeed") var rgbCycleSpeed: Double = 3.0  // seconds per full cycle
 
-    /// Current hue for RGB cycling mode (0.0–1.0), updated by timer
-    @Published var rgbHue: Double = 0.0
+    /// Current hue for RGB cycling mode (0.0–1.0), updated by timer.
+    /// NOT @Published — we batch objectWillChange manually to avoid
+    /// 30-fps full-tree SwiftUI invalidation.
+    var rgbHue: Double = 0.0
     private var rgbTimer: Timer?
+    private var rgbFrameCounter: UInt = 0
 
     // Custom theme hex colors
     @AppStorage("customAccent")    var customAccent: String = "9966FF"
@@ -222,17 +225,36 @@ class SettingsManager: ObservableObject {
         return themePreset.theme
     }
 
-    /// Start/stop RGB cycling timer based on current theme.
+    /// Whether the popover is currently visible. When hidden, RGB timer pauses
+    /// because no UI is showing the cycling colors (menu bar uses fixed colors).
+    var isPopoverVisibleForRGB: Bool = false {
+        didSet {
+            guard oldValue != isPopoverVisibleForRGB else { return }
+            updateRGBTimer()
+        }
+    }
+
+    /// Start/stop RGB cycling timer based on current theme and popover visibility.
     func updateRGBTimer() {
         rgbTimer?.invalidate()
         rgbTimer = nil
-        guard themePreset == .rgb else { return }
-        // Update hue 30 times per second for smooth cycling
-        let interval = 1.0 / 30.0
+        rgbFrameCounter = 0
+        guard themePreset == .rgb, isPopoverVisibleForRGB else { return }
+
+        // 10 fps is plenty smooth for hue cycling and uses 1/3 the CPU of 30 fps.
+        // We advance hue every frame but only fire objectWillChange every 2nd frame
+        // (5 Hz UI update) to further reduce SwiftUI diff cost.
+        let fps = 10.0
+        let interval = 1.0 / fps
         let step = interval / max(rgbCycleSpeed, 0.5)
         rgbTimer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
             guard let self else { return }
             self.rgbHue = fmod(self.rgbHue + step, 1.0)
+            self.rgbFrameCounter &+= 1
+            // Only tell SwiftUI to redraw every 2nd frame (5 Hz)
+            if self.rgbFrameCounter % 2 == 0 {
+                self.objectWillChange.send()
+            }
         }
     }
 

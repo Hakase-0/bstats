@@ -2,18 +2,20 @@
 set -euo pipefail
 
 # Build bstats as a proper macOS .app bundle
-# Usage: ./build.sh [--release] [--install] [--zip]
-#   --release   Build with optimizations
+# Usage: ./build.sh [--debug] [--install] [--zip]
+#   --debug     Build without optimizations (default is an optimized release build)
 #   --install   Copy to /Applications after building
 #   --zip       Create a release .zip for distribution (use with --release)
 
-MODE="debug"
-EXTRA_FLAGS=""
+# Release by default (also honors MODE=debug|release from the environment).
+# Debug builds are unoptimized and use several times more CPU — never ship them.
+MODE="${MODE:-release}"
 INSTALL=false
 CREATE_ZIP=false
 for arg in "$@"; do
     case "$arg" in
-        --release) MODE="release"; EXTRA_FLAGS="-c release" ;;
+        --release) MODE="release" ;;
+        --debug)   MODE="debug" ;;
         --install) INSTALL=true ;;
         --zip)     CREATE_ZIP=true ;;
     esac
@@ -27,7 +29,7 @@ RESOURCES="${CONTENTS}/Resources"
 INSTALL_DIR="/Applications/${APP_NAME}.app"
 
 echo "Building ${APP_NAME} (${MODE})..."
-swift build ${EXTRA_FLAGS} 2>&1
+swift build -c "${MODE}" 2>&1
 
 echo "Packaging .app bundle..."
 rm -rf "${BUNDLE_DIR}"
@@ -57,8 +59,9 @@ if [[ -f Resources/bstats.icns ]]; then
     cp Resources/bstats.icns "${RESOURCES}/bstats.icns"
 fi
 
-# Create entitlements
-cat > "${CONTENTS}/entitlements.plist" <<'ENTITLEMENTS'
+# Create entitlements (outside the bundle — files loose in Contents/ break codesign)
+ENTITLEMENTS_FILE="$(mktemp -t bstats-entitlements).plist"
+cat > "${ENTITLEMENTS_FILE}" <<'ENTITLEMENTS'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -69,8 +72,13 @@ cat > "${CONTENTS}/entitlements.plist" <<'ENTITLEMENTS'
 </plist>
 ENTITLEMENTS
 
-# Ad-hoc sign
-codesign --force --sign - "${BUNDLE_DIR}" 2>/dev/null || true
+# Ad-hoc sign: nested helper first, then the bundle (binds Info.plist, which
+# Location Services needs to identify the app and show its permission prompt)
+rm -f "${CONTENTS}/entitlements.plist"
+codesign --force --sign - "${CONTENTS}/MacOS/bstats-fan-helper"
+codesign --force --sign - --entitlements "${ENTITLEMENTS_FILE}" "${BUNDLE_DIR}"
+rm -f "${ENTITLEMENTS_FILE}"
+codesign --verify --strict "${BUNDLE_DIR}" || { echo "ERROR: code signature invalid"; exit 1; }
 
 echo ""
 echo "Done! App bundle created at: ${BUNDLE_DIR}"

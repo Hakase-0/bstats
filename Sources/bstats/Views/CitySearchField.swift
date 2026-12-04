@@ -43,10 +43,24 @@ struct CitySearchField: View {
                             .fill(settings.theme.accent.opacity(0.1))
                     )
                 } else {
-                    Text("Auto-detect")
-                        .font(.system(size: 11))
-                        .foregroundColor(.secondary)
+                    HStack(spacing: 4) {
+                        Image(systemName: "location.fill")
+                            .font(.system(size: 9))
+                            .foregroundColor(settings.theme.accent)
+                        Text(weather.weather.locationName.isEmpty
+                             ? "Auto-detect"
+                             : weather.weather.locationName)
+                            .font(.system(size: 11))
+                            .foregroundColor(.secondary)
+                            .lineLimit(1)
+                    }
                 }
+            }
+
+            if settings.weatherCity.isEmpty, !weather.locationStatus.isEmpty {
+                Text(weather.locationStatus)
+                    .font(.system(size: 10))
+                    .foregroundColor(.secondary)
             }
 
             // Search field
@@ -206,8 +220,9 @@ struct CitySearchField: View {
 
     private func selectCity(_ city: CityResult) {
         let displayName = "\(city.name), \(city.subtitle)"
-        settings.weatherCity = displayName
-        weather.updateCity(displayName)
+        // Use the exact coordinates from the search result — re-geocoding the
+        // text can resolve to a different city with the same name.
+        weather.setManualCity(displayName, lat: city.latitude, lon: city.longitude)
         query = ""
         results = []
     }

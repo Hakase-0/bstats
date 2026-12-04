@@ -14,8 +14,14 @@ class NetworkMonitor {
     private var previousBytesOut: UInt64 = 0
     private var previousTimestamp: Date?
     private var previousProcessBytes: [String: (bytesIn: Double, bytesOut: Double)] = [:]
+    private var previousProcessTimestamp: Date?
+    private var cachedTopProcesses: [NetworkProcessInfo] = []
+    private var cachedIPs: [IPAddressInfo] = []
+    private var lastIPRead: Date?
 
-    func read() -> NetworkInfo {
+    /// - Parameter includeProcesses: spawn `nettop` for per-app rates (expensive —
+    ///   only when the Network tab is on screen). Otherwise returns the last cached list.
+    func read(includeProcesses: Bool = false) -> NetworkInfo {
         let (bytesIn, bytesOut, iface) = readNetworkBytes()
         let now = Date()
 
@@ -33,8 +39,25 @@ class NetworkMonitor {
         previousBytesOut = bytesOut
         previousTimestamp = now
 
-        let topProcs = readTopProcesses(elapsed: elapsed)
-        let ips = readIPAddresses()
+        if includeProcesses {
+            var procElapsed = previousProcessTimestamp.map { now.timeIntervalSince($0) } ?? 0
+            if procElapsed > 20 {
+                // Stale baseline (tab was hidden) — re-baseline instead of averaging over minutes
+                procElapsed = 0
+                previousProcessBytes = [:]
+            }
+            let procs = readTopProcesses(elapsed: procElapsed)
+            if procElapsed > 0 || cachedTopProcesses.isEmpty { cachedTopProcesses = procs }
+            previousProcessTimestamp = now
+        }
+        let topProcs = cachedTopProcesses
+
+        // IP addresses rarely change — refresh at most every 30s
+        if lastIPRead.map({ now.timeIntervalSince($0) > 30 }) ?? true {
+            cachedIPs = readIPAddresses()
+            lastIPRead = now
+        }
+        let ips = cachedIPs
 
         return NetworkInfo(
             downloadBytesPerSec: max(downRate, 0),

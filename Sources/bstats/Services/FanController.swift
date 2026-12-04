@@ -1,7 +1,12 @@
 import Foundation
 import Combine
 
-private func fanLog(_ msg: String) {
+/// Debug logging is opt-in: `defaults write com.bstats.app fanDebugLog -bool true`
+private let fanLogEnabled = UserDefaults.standard.bool(forKey: "fanDebugLog")
+
+private func fanLog(_ msg: @autoclosure () -> String) {
+    guard fanLogEnabled else { return }
+    let msg = msg()
     let line = "\(Date()): \(msg)\n"
     if let data = line.data(using: .utf8) {
         if FileManager.default.fileExists(atPath: "/tmp/bstats-fanctrl.log") {
@@ -182,6 +187,9 @@ class FanController: ObservableObject {
         loadPresets()
     }
 
+    /// Set by the popover: true while the Fan Control tab is on screen
+    var isDisplayActive: Bool = false
+
     // MARK: - Lifecycle
 
     /// Start the fan controller loop. Call once with the thermal monitor reference.
@@ -314,6 +322,9 @@ class FanController: ObservableObject {
         }
 
         let currentMode = mode
+        // Auto mode writes nothing to the SMC; the RPM readout is only for the
+        // Fan tab, so skip the SMC reads + UI publish when it isn't on screen.
+        if currentMode == .auto && !isDisplayActive { return }
         let currentManualPct = manualPercent
         let currentFanCount = fanCount
         fanLog("[FanCtrl] tick: mode=\(currentMode) pct=\(currentManualPct) fans=\(currentFanCount)")

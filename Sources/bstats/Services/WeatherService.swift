@@ -56,90 +56,172 @@ class WeatherService: NSObject, ObservableObject, CLLocationManagerDelegate {
     private static let cachedLonKey = "weatherCachedLon"
     private static let cachedCityKey = "weatherCachedCity"
 
+    // Manual city coordinates (exact coords from the city search, no re-geocoding)
+    private static let manualLatKey = "weatherManualLat"
+    private static let manualLonKey = "weatherManualLon"
+
+    /// Periodic refresh (weather + one-shot location fix)
+    private var refreshTimer: Timer?
+    /// Falls back to IP geolocation if CoreLocation doesn't deliver a fix in time
+    private var locationTimeout: DispatchWorkItem?
+    /// True once we have a precise CoreLocation fix this session (IP results won't override it)
+    private var hasPreciseFix = false
+
+    private var isManualCity: Bool {
+        !(settings?.weatherCity.isEmpty ?? true)
+    }
+
     override init() {
         super.init()
         locationManager.delegate = self
-        locationManager.desiredAccuracy = kCLLocationAccuracyHundredMeters
+        // City-level accuracy is all weather needs; faster fix, less power
+        locationManager.desiredAccuracy = kCLLocationAccuracyKilometer
     }
 
     func startMonitoring(settings: SettingsManager? = nil) {
         self.settings = settings
+        refresh()
+
+        // Refresh every 15 min. Tolerance lets macOS coalesce wakeups.
+        refreshTimer?.invalidate()
+        let timer = Timer(timeInterval: 900, repeats: true) { [weak self] _ in
+            self?.refresh(force: true)
+        }
+        timer.tolerance = 60
+        RunLoop.main.add(timer, forMode: .common)
+        refreshTimer = timer
+    }
+
+    /// Resolve location (manual city or auto) and fetch weather.
+    private func refresh(force: Bool = false) {
+        if force { lastFetch = nil }
 
         // Manual city takes priority over everything
         if let city = settings?.weatherCity, !city.isEmpty {
-            geocodeAndFetch(city: city)
+            let d = UserDefaults.standard
+            let lat = d.double(forKey: Self.manualLatKey)
+            let lon = d.double(forKey: Self.manualLonKey)
+            if lat != 0 || lon != 0 {
+                if weather.locationName.isEmpty {
+                    weather.locationName = d.string(forKey: Self.cachedCityKey) ?? city
+                }
+                fetchWeather(lat: lat, lon: lon)
+            } else {
+                geocodeAndFetch(city: city)  // legacy setting saved before coords were stored
+            }
             return
         }
 
-        // Immediately fetch from cached location so weather is available on launch
-        let defaults = UserDefaults.standard
-        let cachedLat = defaults.double(forKey: Self.cachedLatKey)
-        let cachedLon = defaults.double(forKey: Self.cachedLonKey)
-        if cachedLat != 0 || cachedLon != 0 {
-            weather.locationName = defaults.string(forKey: Self.cachedCityKey) ?? ""
-            fetchWeather(lat: cachedLat, lon: cachedLon)
-            // Re-geocode to update location name format (e.g., abbreviated state)
-            reverseGeocode(CLLocation(latitude: cachedLat, longitude: cachedLon))
-        }
-
-        // Try CoreLocation
-        if CLLocationManager.locationServicesEnabled() {
-            let status = locationManager.authorizationStatus
-            if status == .notDetermined {
-                locationManager.requestWhenInUseAuthorization()
-            } else if status == .authorizedAlways || status == .authorized {
-                locationManager.startUpdatingLocation()
-                return
+        // Show cached weather immediately on launch while we get a fresh fix
+        if !force {
+            let d = UserDefaults.standard
+            let cachedLat = d.double(forKey: Self.cachedLatKey)
+            let cachedLon = d.double(forKey: Self.cachedLonKey)
+            if cachedLat != 0 || cachedLon != 0 {
+                weather.locationName = d.string(forKey: Self.cachedCityKey) ?? ""
+                fetchWeather(lat: cachedLat, lon: cachedLon)
             }
         }
 
-        // Last resort: IP-based geolocation
-        fetchLocationByIP()
+        requestAutoLocation()
+    }
+
+    /// Ask CoreLocation for a single fix; fall back to IP geolocation when unavailable.
+    private func requestAutoLocation() {
+        guard CLLocationManager.locationServicesEnabled() else {
+            locationStatus = "Location Services off — using approximate (IP) location"
+            fetchLocationByIP()
+            return
+        }
+
+        switch locationManager.authorizationStatus {
+        case .notDetermined:
+            locationStatus = "Waiting for location permission…"
+            locationManager.requestWhenInUseAuthorization()
+            // Show something useful while the user decides
+            if !hasPreciseFix { fetchLocationByIP() }
+        case .denied, .restricted:
+            locationStatus = "Location access denied — using approximate (IP) location"
+            fetchLocationByIP()
+        default:
+            // Authorized: one-shot request (no continuous GPS/Wi-Fi scanning)
+            locationStatus = ""
+            locationManager.requestLocation()
+            scheduleLocationTimeout()
+        }
+    }
+
+    private func scheduleLocationTimeout() {
+        locationTimeout?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, !self.isManualCity, !self.hasPreciseFix else { return }
+            self.fetchLocationByIP()
+        }
+        locationTimeout = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 15, execute: work)
+    }
+
+    /// Set a manual city with exact coordinates (from city search).
+    func setManualCity(_ displayName: String, lat: Double, lon: Double) {
+        let d = UserDefaults.standard
+        d.set(lat, forKey: Self.manualLatKey)
+        d.set(lon, forKey: Self.manualLonKey)
+        d.set(displayName, forKey: Self.cachedCityKey)
+        settings?.weatherCity = displayName
+        locationTimeout?.cancel()
+        weather.locationName = displayName
+        lastFetch = nil
+        fetchWeather(lat: lat, lon: lon)
     }
 
     func updateCity(_ city: String) {
         settings?.weatherCity = city
         lastFetch = nil
+        let d = UserDefaults.standard
+        d.removeObject(forKey: Self.manualLatKey)
+        d.removeObject(forKey: Self.manualLonKey)
         if city.isEmpty {
-            // Clear manual override, restart auto location
-            locationManager.startUpdatingLocation()
+            // Back to auto-detect
+            hasPreciseFix = false
+            weather.locationName = ""
+            requestAutoLocation()
         } else {
-            // Stop auto location, use manual city
-            locationManager.stopUpdatingLocation()
             geocodeAndFetch(city: city)
         }
     }
 
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
-        let status = manager.authorizationStatus
-        if status == .authorizedAlways || status == .authorized {
-            manager.startUpdatingLocation()
-        } else if status == .denied || status == .restricted {
-            // Fallback to IP geolocation
-            if let city = settings?.weatherCity, !city.isEmpty {
-                geocodeAndFetch(city: city)
-            } else {
-                fetchLocationByIP()
-            }
+        guard settings != nil, !isManualCity else { return }
+        switch manager.authorizationStatus {
+        case .notDetermined:
+            break
+        case .denied, .restricted:
+            locationStatus = "Location access denied — using approximate (IP) location"
+            fetchLocationByIP()
+        default:
+            locationStatus = ""
+            manager.requestLocation()
+            scheduleLocationTimeout()
         }
     }
 
     // MARK: - CLLocationManagerDelegate
 
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-        // Skip if user set a manual city
-        if let city = settings?.weatherCity, !city.isEmpty { return }
-
-        guard let location = locations.last else { return }
-        lastLocation = location
+        guard !isManualCity, let location = locations.last else { return }
+        locationTimeout?.cancel()
+        hasPreciseFix = true
+        locationStatus = ""
 
         // Cache location for instant weather on next launch
         let defaults = UserDefaults.standard
         defaults.set(location.coordinate.latitude, forKey: Self.cachedLatKey)
         defaults.set(location.coordinate.longitude, forKey: Self.cachedLonKey)
 
-        // Throttle fetches
-        if let last = lastFetch, Date().timeIntervalSince(last) < fetchInterval { return }
+        // Refetch if this is a new place (>2 km) even inside the throttle window
+        let moved = lastLocation.map { $0.distance(from: location) > 2000 } ?? true
+        lastLocation = location
+        if !moved, let last = lastFetch, Date().timeIntervalSince(last) < fetchInterval { return }
         lastFetch = Date()
 
         fetchWeather(lat: location.coordinate.latitude, lon: location.coordinate.longitude)
@@ -147,7 +229,10 @@ class WeatherService: NSObject, ObservableObject, CLLocationManagerDelegate {
     }
 
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
-        // Location not available — weather stays unavailable
+        guard !isManualCity else { return }
+        // kCLErrorLocationUnknown is transient; requestLocation won't retry, so fall back
+        locationTimeout?.cancel()
+        if !hasPreciseFix { fetchLocationByIP() }
     }
 
     // MARK: - Location Fallbacks
@@ -164,10 +249,13 @@ class WeatherService: NSObject, ObservableObject, CLLocationManagerDelegate {
                 displayName = "\(displayCity), \(abbr)"
             }
             DispatchQueue.main.async {
+                let d = UserDefaults.standard
+                d.set(coord.latitude, forKey: Self.manualLatKey)
+                d.set(coord.longitude, forKey: Self.manualLonKey)
+                d.set(displayName, forKey: Self.cachedCityKey)
                 self?.weather.locationName = displayName
-                UserDefaults.standard.set(displayName, forKey: Self.cachedCityKey)
+                self?.fetchWeather(lat: coord.latitude, lon: coord.longitude)
             }
-            self?.fetchWeather(lat: coord.latitude, lon: coord.longitude)
         }
     }
 
@@ -188,10 +276,11 @@ class WeatherService: NSObject, ObservableObject, CLLocationManagerDelegate {
                 displayName = "\(city), \(abbr)"
             }
             DispatchQueue.main.async {
-                self?.weather.locationName = displayName
+                guard let self, !self.isManualCity, !self.hasPreciseFix else { return }
+                self.weather.locationName = displayName
                 UserDefaults.standard.set(displayName, forKey: Self.cachedCityKey)
+                self.fetchWeather(lat: lat, lon: lon)
             }
-            self?.fetchWeather(lat: lat, lon: lon)
         }.resume()
     }
 

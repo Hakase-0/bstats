@@ -32,20 +32,24 @@ class StatusBarController: NSObject, ObservableObject {
         if let button = statusItem.button {
             button.action = #selector(togglePopover(_:))
             button.target = self
-            updateStatusBar(snapshot: aggregator.latestSnapshot)
+            updateStatusBar(snapshot: aggregator.menuBarSnapshot.value)
         }
 
-        aggregator.$latestSnapshot
+        aggregator.menuBarSnapshot
+            .dropFirst()
             .receive(on: RunLoop.main)
             .sink { [weak self] snapshot in
                 self?.updateStatusBar(snapshot: snapshot)
             }
             .store(in: &cancellables)
 
+        aggregator.setMenuBarShowsGPU(settings.menuBarSegments.contains { $0.widgetType == .gpu })
+
         // Detect popover closing via transient behavior (click outside)
         NotificationCenter.default.publisher(for: NSPopover.didCloseNotification, object: popover)
             .sink { [weak self] _ in
                 self?.aggregator.setPopoverVisible(false)
+                self?.settings.isPopoverVisibleForRGB = false
             }
             .store(in: &cancellables)
 
@@ -55,6 +59,7 @@ class StatusBarController: NSObject, ObservableObject {
             .debounce(for: .milliseconds(200), scheduler: RunLoop.main)
             .sink { [weak self] _ in
                 guard let self else { return }
+                self.aggregator.setMenuBarShowsGPU(self.settings.menuBarSegments.contains { $0.widgetType == .gpu })
                 let newBehavior: NSPopover.Behavior = self.settings.closeOnClickOutside ? .transient : .applicationDefined
                 if self.popover.behavior != newBehavior {
                     self.popover.behavior = newBehavior
@@ -537,11 +542,13 @@ class StatusBarController: NSObject, ObservableObject {
         if popover.isShown {
             popover.performClose(sender)
             aggregator.setPopoverVisible(false)
+            settings.isPopoverVisibleForRGB = false
         } else if let button = statusItem.button {
             // Activate BEFORE showing so the popover renders with active colors on the first frame
             NSApp.activate(ignoringOtherApps: true)
             popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
             aggregator.setPopoverVisible(true)
+            settings.isPopoverVisibleForRGB = true
             // Ensure the popover window is key so SwiftUI accent colors render correctly
             popover.contentViewController?.view.window?.makeKey()
 

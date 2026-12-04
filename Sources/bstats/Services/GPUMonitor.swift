@@ -51,8 +51,10 @@ class GPUMonitor {
 
     init() {
         self.device = MTLCreateSystemDefaultDevice()
-        compileHelper()
+        // Helper is compiled lazily on first sample (off the main thread)
     }
+
+    private var helperCompileAttempted = false
 
     /// Pre-compile the IOReport helper script into a binary for fast execution
     private func compileHelper() {
@@ -80,20 +82,35 @@ class GPUMonitor {
         } catch {}
     }
 
-    func read() -> GPUInfo {
+    // Static hardware info — computed once (was re-read from IORegistry every poll)
+    private lazy var cachedCoreCount: Int = getGPUCoreCount()
+    private lazy var cachedFamily: String = device.map { describeGPUFamily($0) } ?? "Unknown"
+    private var cachedFPS: Double = 0
+    private var lastFPSRead: Date?
+    private var cachedTopProcesses: [GPUProcessInfo] = []
+
+    /// - Parameter includeProcesses: walk the AGXAccelerator clients for per-app GPU
+    ///   usage (expensive — only when the GPU tab is on screen).
+    func read(includeProcesses: Bool = false) -> GPUInfo {
         guard let device = device else {
             return GPUInfo(utilization: 0, memoryUsed: 0, memoryTotal: 0, coreCount: 0, family: "Unknown", displayFPS: 0)
         }
 
         let memoryTotal = UInt64(device.recommendedMaxWorkingSetSize)
         let memoryUsed = UInt64(device.currentAllocatedSize)
-        let coreCount = getGPUCoreCount()
-        let family = describeGPUFamily(device)
-        let fps = readDisplayFPS()
+        let coreCount = cachedCoreCount
+        let family = cachedFamily
+        // Refresh rate only changes when displays change — check every 30s
+        if lastFPSRead.map({ Date().timeIntervalSince($0) > 30 }) ?? true {
+            cachedFPS = readDisplayFPS()
+            lastFPSRead = Date()
+        }
+        let fps = cachedFPS
 
-        // GPU sampling is now triggered externally by MonitorAggregator
-        // to allow throttling. Don't start it on every read().
-        let topProcs = readGPUProcesses()
+        if includeProcesses {
+            cachedTopProcesses = readGPUProcesses()
+        }
+        let topProcs = cachedTopProcesses
 
         return GPUInfo(
             utilization: cachedUtilization,
@@ -261,15 +278,19 @@ class GPUMonitor {
 
         pollingQueue.async { [weak self] in
             defer { DispatchQueue.main.async { self?.isPolling = false } }
+            guard let self else { return }
+
+            // Compile once, lazily. Never fall back to `swift -e` — that runs the
+            // compiler on every sample.
+            if self.helperPath == nil && !self.helperCompileAttempted {
+                self.helperCompileAttempted = true
+                self.compileHelper()
+            }
+            guard let helper = self.helperPath else { return }
 
             let proc = Process()
-            if let helper = self?.helperPath {
-                proc.executableURL = URL(fileURLWithPath: helper)
-                proc.arguments = []
-            } else {
-                proc.executableURL = URL(fileURLWithPath: "/usr/bin/swift")
-                proc.arguments = ["-e", GPUMonitor.helperScript]
-            }
+            proc.executableURL = URL(fileURLWithPath: helper)
+            proc.arguments = []
             let pipe = Pipe()
             proc.standardOutput = pipe
             proc.standardError = FileHandle.nullDevice
@@ -287,7 +308,7 @@ class GPUMonitor {
                   let util = Double(output) else { return }
 
             DispatchQueue.main.async {
-                self?.cachedUtilization = util
+                self.cachedUtilization = util
             }
         }
     }
@@ -328,7 +349,7 @@ class GPUMonitor {
         while entry != 0 {
             var properties: Unmanaged<CFMutableDictionary>?
             if IORegistryEntryCreateCFProperties(entry, &properties, kCFAllocatorDefault, 0) == KERN_SUCCESS,
-               let dict = properties?.takeUnretainedValue() as? [String: Any],
+               let dict = properties?.takeRetainedValue() as? [String: Any],
                let coreCount = dict["gpu-core-count"] as? Int {
                 IOObjectRelease(entry)
                 return coreCount
@@ -341,7 +362,7 @@ class GPUMonitor {
         if gpuEntry != 0 {
             defer { IOObjectRelease(gpuEntry) }
             if let coreCountRef = IORegistryEntryCreateCFProperty(gpuEntry, "gpu-core-count" as CFString, kCFAllocatorDefault, 0) {
-                if let count = coreCountRef.takeUnretainedValue() as? Int {
+                if let count = coreCountRef.takeRetainedValue() as? Int {
                     return count
                 }
             }
@@ -354,10 +375,10 @@ class GPUMonitor {
 
     private func describeGPUFamily(_ device: MTLDevice) -> String {
         let name = device.name
-        let cores = getGPUCoreCount()
+        let cores = cachedCoreCount
 
         var familyStr = ""
-        if #available(macOS 15, *), device.supportsFamily(.apple10) {
+        if let apple10 = MTLGPUFamily(rawValue: 1010), device.supportsFamily(apple10) {  // .apple10; raw value so older SDKs compile
             familyStr = "Apple10 (M4+)"
         } else if device.supportsFamily(.apple9) {
             familyStr = "Apple9 (M3)"
