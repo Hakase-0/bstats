@@ -166,10 +166,9 @@ class StatusBarController: NSObject, ObservableObject {
             return Segment(
                 widgetType: .cpu,
                 label: "CPU",
-                text: String(format: "%.1f%%", snapshot.cpuUsage),
+                text: String(format: "%.0f%%", snapshot.cpuUsage),
                 graphs: seg.showSparkline && snapshot.cpuHistory.count >= 2
-                    ? [GraphSeries(data: snapshot.cpuHistory, maxValue: percentScale(snapshot.cpuHistory), color: themeNS.accent)] : nil,
-                graphStyle: .barChart
+                    ? [GraphSeries(data: snapshot.cpuHistory, maxValue: percentScale(snapshot.cpuHistory), color: themeNS.accent)] : nil
             )
         case .memory:
             let used = Double(snapshot.memoryUsed) / 1_073_741_824
@@ -189,7 +188,7 @@ class StatusBarController: NSObject, ObservableObject {
             return Segment(
                 widgetType: .gpu,
                 label: "GPU",
-                text: String(format: "%.1f%%", snapshot.gpuUsage),
+                text: String(format: "%.0f%%", snapshot.gpuUsage),
                 graphs: seg.showSparkline && snapshot.gpuHistory.count >= 2
                     ? [GraphSeries(data: snapshot.gpuHistory, maxValue: percentScale(snapshot.gpuHistory), color: themeNS.secondary)] : nil
             )
@@ -431,8 +430,8 @@ class StatusBarController: NSObject, ObservableObject {
 
         let templates: (label: String?, text: String)
         switch widgetType {
-        case .cpu:       templates = ("CPU", "100.0%")
-        case .gpu:       templates = ("GPU", "100.0%")
+        case .cpu:       templates = ("CPU", "100%")
+        case .gpu:       templates = ("GPU", "100%")
         case .battery:   templates = ("BAT", "100%⚡")
         case .memory:    templates = (nil, "")  // handled above
         case .network:   templates = ("↓000.0MB/s", "↑000.0MB/s")
@@ -557,7 +556,7 @@ class StatusBarController: NSObject, ObservableObject {
     // MARK: - Text Helpers
 
     private func cpuStr(_ s: SystemSnapshot) -> String {
-        String(format: "CPU %.1f%%", s.cpuUsage)
+        String(format: "CPU %.0f%%", s.cpuUsage)
     }
 
     private func memStr(_ s: SystemSnapshot) -> String {

@@ -17,7 +17,7 @@ struct MemoryTabView: View {
                     .font(.callout.bold())
                     .foregroundColor(.secondary)
 
-                SparklineView(data: snapshot.memoryHistory, height: 50, color: settings.effectiveTertiary) { v in
+                SparklineView(data: snapshot.memoryHistory, height: 50, color: settings.effectiveTertiary, minSpan: 5, upperLimit: 100) { v in
                     v.graphAxisPercent
                 }
             }

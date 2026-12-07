@@ -15,6 +15,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # The version shown in the app comes from Info.plist — stamp it from the
+      # tag so the label can never disagree with the release.
+      - name: Set version from tag
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          for p in Info.plist Resources/Info.plist; do
+            /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION" "$p"
+            /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $VERSION" "$p"
+          done
+
       - name: Build release binary
         run: swift build -c release
 

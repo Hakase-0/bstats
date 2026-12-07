@@ -25,7 +25,7 @@ struct OverviewTabView: View {
                 MetricRow(
                     icon: "cpu",
                     label: "CPU",
-                    value: String(format: "%.1f%%", snapshot.cpuUsage),
+                    value: String(format: "%.0f%%", snapshot.cpuUsage),
                     detail: settings.formatTemp(snapshot.cpuTemperature),
                     progress: snapshot.cpuUsage / 100.0,
                     tint: colorForUsage(snapshot.cpuUsage)
@@ -44,7 +44,7 @@ struct OverviewTabView: View {
                 MetricRow(
                     icon: "rectangle.3.group",
                     label: "GPU",
-                    value: String(format: "%.1f%%", snapshot.gpuUsage),
+                    value: String(format: "%.0f%%", snapshot.gpuUsage),
                     detail: settings.formatTemp(snapshot.gpuTemperature),
                     progress: snapshot.gpuUsage / 100.0,
                     tint: colorForUsage(snapshot.gpuUsage)
@@ -221,7 +221,7 @@ struct OverviewTabView: View {
                 .font(.callout.bold())
                 .foregroundColor(.secondary)
             SparklineView(data: data, height: 50, color: settings.theme.accent,
-                          formatValue: formatValue)
+                          minSpan: 5, upperLimit: 100, formatValue: formatValue)
         }
         .padding(.horizontal, 4)
     }

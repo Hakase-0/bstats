@@ -36,7 +36,7 @@ class MonitorAggregator: ObservableObject {
     // of the poll interval — so a 1 s refresh only speeds up the cheap readings
     // (CPU %, memory, network counters) instead of multiplying subprocess spawns.
     private enum Job: Hashable {
-        case thermal, bluetooth, mlx, cpuFreq, gpuSample, nettop, gpuProcesses, processes, menuBar, powerApps
+        case thermal, bluetooth, mlx, cpuFreq, gpuSample, nettop, gpuProcesses, processes, powerApps
     }
     private static let cadence: [Job: TimeInterval] = [
         .thermal: 10,       // SMC temps/fans + battery
@@ -48,7 +48,6 @@ class MonitorAggregator: ObservableObject {
         .gpuProcesses: 4,   // IORegistry walk, GPU tab only
         .processes: 2,      // full PID scan, CPU/Memory tabs only
         .powerApps: 2,      // per-app energy scan, Power tab only
-        .menuBar: 24,       // menu bar refresh while the popover is closed
     ]
     /// Last run time per job (systemUptime). Only touched on pollQueue.
     private var lastRun: [Job: TimeInterval] = [:]
@@ -65,9 +64,10 @@ class MonitorAggregator: ObservableObject {
 
     // Popover visibility — when closed, reduce polling frequency
     @Published var isPopoverVisible: Bool = false
-    private var backgroundPollInterval: TimeInterval = 8.0  // Much slower when hidden
-    private var foregroundPollInterval: TimeInterval = 2.0   // Normal when visible
-    private var currentInterval: TimeInterval = 2.0
+    /// The user's update interval. The menu bar refreshes at this rate whether or
+    /// not the popover is open — the expensive work is throttled per job above,
+    /// so a closed-popover poll is just a few cheap mach/IOKit reads.
+    private var pollInterval: TimeInterval = 1.0
 
     /// Which popover tab is on screen. Written on main, read on pollQueue —
     /// always mutate through setActiveTab so reads stay on one queue.
@@ -111,7 +111,7 @@ class MonitorAggregator: ObservableObject {
     private var cachedAppCPUWatts: Double = 0
 
     func startPolling(interval: TimeInterval) {
-        foregroundPollInterval = interval
+        pollInterval = interval
 
         // Warmup read so CPU/network deltas have a baseline
         _ = system.readCPU()
@@ -119,19 +119,15 @@ class MonitorAggregator: ObservableObject {
 
         observePowerSourceChanges()
 
-        // Start at the rate matching current visibility (closed at launch; may be
-        // open if the user just changed the interval in Settings)
-        currentInterval = isPopoverVisible ? interval : backgroundPollInterval
-        scheduleTimer(interval: currentInterval, firstFire: isPopoverVisible ? 0.05 : 1.0)
+        scheduleTimer(interval: interval, firstFire: isPopoverVisible ? 0.05 : 1.0)
     }
 
     private func scheduleTimer(interval: TimeInterval, firstFire: TimeInterval) {
         NSLog("[bstats] poll interval %.1fs", interval)
         timer?.cancel()
         let source = DispatchSource.makeTimerSource(queue: pollQueue)
-        // Generous leeway when hidden lets macOS coalesce our wakeups with others
-        let leeway: DispatchTimeInterval = interval > foregroundPollInterval ? .seconds(1) : .milliseconds(100)
-        source.schedule(deadline: .now() + firstFire, repeating: interval, leeway: leeway)
+        // Small leeway lets macOS coalesce wakeups without visibly lagging the menu bar
+        source.schedule(deadline: .now() + firstFire, repeating: interval, leeway: .milliseconds(100))
         source.setEventHandler { [weak self] in
             self?.poll()
         }
@@ -155,23 +151,15 @@ class MonitorAggregator: ObservableObject {
             let me = Unmanaged<MonitorAggregator>.fromOpaque(ctx).takeUnretainedValue()
             me.pollQueue.async {
                 me.batteryDirty = true
-                me.poll(forcePublish: true)
+                me.poll()
             }
         }, context)?.takeRetainedValue() else { return }
         CFRunLoopAddSource(CFRunLoopGetMain(), source, .defaultMode)
         powerSourceRunLoopSource = source
     }
 
-    /// Adjust polling rate based on popover visibility.
-    /// When popover is hidden, slow down to save power.
+    /// Track popover visibility (gates the tab-specific background work).
     func setPopoverVisible(_ visible: Bool) {
-        let newInterval = visible ? foregroundPollInterval : backgroundPollInterval
-        if newInterval != currentInterval {
-            currentInterval = newInterval
-            // Poll right away on open so the popover isn't showing stale data
-            scheduleTimer(interval: newInterval, firstFire: visible ? 0.05 : newInterval)
-        }
-
         DispatchQueue.main.async {
             self.isPopoverVisible = visible
             // Catch the popover up immediately with the newest data
@@ -184,7 +172,7 @@ class MonitorAggregator: ObservableObject {
         timer = nil
     }
 
-    private func poll(forcePublish: Bool = false) {
+    private func poll() {
         let popoverVisible = isPopoverVisible
         let tab = activeTab
         var snapshot = SystemSnapshot()
@@ -240,7 +228,10 @@ class MonitorAggregator: ObservableObject {
 
         // GPU IOReport sampling: EXPENSIVE (spawns subprocess + 0.5s sample)
         let gpuOnScreen = popoverVisible ? (tab == .overview || tab == .gpu || tab == .power) : menuBarShowsGPU
-        if gpuOnScreen, due(.gpuSample) {
+        // The sampler subprocess is only needed for utilization when the driver
+        // doesn't report it live; otherwise just for the Power tab's GPU watts.
+        let needSampler = gpu.hasLiveUtilization ? (popoverVisible && tab == .power) : gpuOnScreen
+        if needSampler, due(.gpuSample) {
             gpu.startSample()
         }
 
@@ -325,16 +316,11 @@ class MonitorAggregator: ObservableObject {
         snapshot.powerHistory = powerHistory
         snapshot.timestamp = Date()
 
-        // Publish to main thread. While the popover is closed only the menu bar is
-        // visible, so refresh it on a slow cadence.
-        let shouldPublish = forcePublish || popoverVisible || due(.menuBar)
-
-        if shouldPublish {
-            DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
-                self.menuBarSnapshot.send(snapshot)
-                if self.isPopoverVisible { self.latestSnapshot = snapshot }
-            }
+        // Publish every poll — the status bar skips redraws when nothing visible changed
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.menuBarSnapshot.send(snapshot)
+            if self.isPopoverVisible { self.latestSnapshot = snapshot }
         }
 
         // ── Kick off slow background work for next poll ──

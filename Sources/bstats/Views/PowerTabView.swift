@@ -23,7 +23,7 @@ struct PowerTabView: View {
                 .padding(.horizontal, 4)
 
             if snapshot.systemPower > 0 {
-                SparklineView(data: snapshot.powerHistory, height: 50, color: settings.theme.accent) { v in
+                SparklineView(data: snapshot.powerHistory, height: 50, color: settings.theme.accent, minSpan: 10) { v in
                     Self.watts(v)
                 }
                 .padding(.horizontal, 4)

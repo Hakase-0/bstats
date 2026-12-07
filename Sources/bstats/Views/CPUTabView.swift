@@ -16,7 +16,7 @@ struct CPUTabView: View {
                 Text("CPU History")
                     .font(.callout.bold())
                     .foregroundColor(.secondary)
-                SparklineView(data: snapshot.cpuHistory, height: 50, color: settings.theme.accent) { v in
+                SparklineView(data: snapshot.cpuHistory, height: 50, color: settings.theme.accent, minSpan: 5, upperLimit: 100) { v in
                     v.graphAxisPercent
                 }
             }

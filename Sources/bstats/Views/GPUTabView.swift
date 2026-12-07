@@ -31,7 +31,7 @@ struct GPUTabView: View {
                     .foregroundColor(.secondary)
 
                 HStack {
-                    Text(String(format: "%.1f%%", snapshot.gpuUsage))
+                    Text(String(format: "%.0f%%", snapshot.gpuUsage))
                         .font(.title2.monospacedDigit().bold())
                         .foregroundColor(settings.theme.accent)
                     Spacer()
@@ -49,7 +49,7 @@ struct GPUTabView: View {
 
                 UsageBar(percent: snapshot.gpuUsage, color: colorForUsage(snapshot.gpuUsage))
 
-                SparklineView(data: snapshot.gpuHistory, height: 50, color: settings.theme.accent) { v in
+                SparklineView(data: snapshot.gpuHistory, height: 50, color: settings.theme.accent, minSpan: 5, upperLimit: 100) { v in
                     v.graphAxisPercent
                 }
             }

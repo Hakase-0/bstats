@@ -195,7 +195,7 @@ struct MainPopoverView: View {
     // MARK: - Footer
 
     private var appVersion: String {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "2.4.0"
+        AppInfo.version
     }
 
     private var footerView: some View {

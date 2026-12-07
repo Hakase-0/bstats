@@ -79,17 +79,38 @@ struct SparklineView: View {
     let data: [Double]
     let height: CGFloat
     let color: Color
+    /// Smallest vertical range shown. Without it the graph auto-zooms to the data,
+    /// so a 99↔100% wobble is drawn as a full-height zigzag.
+    var minSpan: Double = 1
+    /// Upper bound the zoomed window may not extend past (e.g. 100 for percentages)
+    /// unless the data itself exceeds it. The floor is always 0.
+    var upperLimit: Double? = nil
     var formatValue: ((Double) -> String)? = nil
     @EnvironmentObject var settings: SettingsManager
 
     private let labelWidth: CGFloat = 38
 
+    /// Visible y-range: the data's min…max, widened to `minSpan` around its middle
+    /// and kept within 0…upperLimit.
+    private var bounds: (lo: Double, hi: Double) {
+        let dMax = data.max() ?? 1, dMin = data.min() ?? 0
+        var hi = max(dMax, 1), lo = dMin
+        if hi - lo < minSpan {
+            let mid = (hi + lo) / 2
+            hi = mid + minSpan / 2
+            lo = mid - minSpan / 2
+            let top = max(upperLimit ?? .infinity, dMax)
+            if hi > top { lo -= hi - top; hi = top }
+            if lo < 0 { hi = min(hi - lo, top); lo = 0 }
+        }
+        return (lo, max(hi, lo + 1))
+    }
+
     var body: some View {
         HStack(spacing: 4) {
             // Y-axis labels (outside the graph)
             if let fmt = formatValue {
-                let maxVal = max(data.max() ?? 1, 1)
-                let minVal = data.min() ?? 0
+                let (minVal, maxVal) = bounds
                 VStack {
                     Text(fmt(maxVal))
                         .font(.system(size: 10).monospacedDigit())
@@ -105,9 +126,8 @@ struct SparklineView: View {
             // Chart area
             GeometryReader { geo in
                 if data.count >= 2 {
-                    let maxVal = max(data.max() ?? 1, 1)
-                    let minVal = data.min() ?? 0
-                    let range = max(maxVal - minVal, 1)
+                    let (minVal, maxVal) = bounds
+                    let range = maxVal - minVal
 
                     RoundedRectangle(cornerRadius: 4)
                         .fill(settings.graphBackground.color)

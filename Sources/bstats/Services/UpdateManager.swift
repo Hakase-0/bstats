@@ -17,7 +17,7 @@ final class UpdateManager: ObservableObject {
     @Published var latestVersion: String?
     @Published var downloadURL: URL?
     @Published var releaseNotes: String?
-    @Published var currentVersion: String = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "2.3.0"
+    @Published var currentVersion: String = AppInfo.version
     @Published var isChecking: Bool = false
     @Published var isDownloading: Bool = false
     @Published var downloadProgress: Double = 0
@@ -216,4 +216,10 @@ private class DownloadDelegate: NSObject, URLSessionDownloadDelegate {
             }
         }
     }
+}
+
+/// The running app's version, from the bundle's Info.plist (stamped from the
+/// release tag in CI).
+enum AppInfo {
+    static let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
 }

@@ -119,6 +119,10 @@ class GPUMonitor {
         }
         let topProcs = cachedTopProcesses
 
+        // Driver-reported utilization is one registry read — fresh every poll. The
+        // IOReport helper value (sampled every few seconds) is the fallback.
+        if let live = readDeviceUtilization() { hasLiveUtilization = true; cachedUtilization = live }
+
         return GPUInfo(
             utilization: cachedUtilization,
             memoryUsed: memoryUsed,
@@ -128,6 +132,26 @@ class GPUMonitor {
             displayFPS: fps,
             topProcesses: topProcs
         )
+    }
+
+    // MARK: - Live utilization
+
+    /// True once the driver's "Device Utilization %" has been read successfully, so
+    /// the subprocess sampler is only needed for component power.
+    private(set) var hasLiveUtilization = false
+    private var acceleratorService: io_service_t = 0
+
+    /// IOAccelerator's PerformanceStatistics → "Device Utilization %" (what the
+    /// driver itself reports; ~same as IOReport GPU residency, no subprocess).
+    private func readDeviceUtilization() -> Double? {
+        if acceleratorService == 0 {
+            acceleratorService = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOAccelerator"))
+            if acceleratorService == 0 { return nil }
+        }
+        guard let stats = IORegistryEntryCreateCFProperty(acceleratorService, "PerformanceStatistics" as CFString,
+                                                          kCFAllocatorDefault, 0)?.takeRetainedValue() as? [String: Any],
+              let util = (stats["Device Utilization %"] as? NSNumber)?.doubleValue else { return nil }
+        return util
     }
 
     // MARK: - GPU Processes
@@ -349,7 +373,7 @@ class GPUMonitor {
                                        ane: f.count > 3 ? f[3] : 0, dram: f.count > 4 ? f[4] : 0)
 
             DispatchQueue.main.async {
-                self.cachedUtilization = util
+                if !self.hasLiveUtilization { self.cachedUtilization = util }
                 self.componentPower = power
             }
         }

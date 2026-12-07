@@ -80,8 +80,7 @@ struct SettingsView: View {
         .accentColor(settings.theme.accent)
         .frame(width: 620, height: 620)
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
-            Text("bstats v\(version)")
+            Text("bstats v\(AppInfo.version)")
                 .font(.system(size: 10, design: .monospaced))
                 .foregroundColor(.secondary.opacity(0.6))
                 .frame(maxWidth: .infinity, minHeight: 20)
