@@ -2,36 +2,36 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>CFBundleName</key>
-    <string>bstats</string>
-    <key>CFBundleDisplayName</key>
-    <string>bstats</string>
-    <key>CFBundleIdentifier</key>
-    <string>com.bstats.app</string>
-    <key>CFBundleVersion</key>
-    <string>3.0.1</string>
-    <key>CFBundleShortVersionString</key>
-    <string>3.0.1</string>
-    <key>LSMinimumSystemVersion</key>
-    <string>15.0</string>
-    <key>LSUIElement</key>
-    <true/>
-    <key>CFBundleURLTypes</key>
-    <array>
-        <dict>
-            <key>CFBundleURLName</key>
-            <string>com.bstats.app</string>
-            <key>CFBundleURLSchemes</key>
-            <array>
-                <string>bstats</string>
-            </array>
-        </dict>
-    </array>
-    <key>NSBluetoothAlwaysUsageDescription</key>
-    <string>bstats monitors battery levels and connection status of your Bluetooth devices.</string>
-    <key>NSLocationUsageDescription</key>
-    <string>bstats uses your location to show local weather.</string>
-    <key>NSLocationWhenInUseUsageDescription</key>
-    <string>bstats uses your location to show local weather.</string>
+	<key>CFBundleDisplayName</key>
+	<string>bstats</string>
+	<key>CFBundleIdentifier</key>
+	<string>com.bstats.app</string>
+	<key>CFBundleName</key>
+	<string>bstats</string>
+	<key>CFBundleShortVersionString</key>
+	<string>3.1.0</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>com.bstats.app</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>bstats</string>
+			</array>
+		</dict>
+	</array>
+	<key>CFBundleVersion</key>
+	<string>3.1.0</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>15.0</string>
+	<key>LSUIElement</key>
+	<true/>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>bstats monitors battery levels and connection status of your Bluetooth devices.</string>
+	<key>NSLocationUsageDescription</key>
+	<string>bstats uses your location to show local weather.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>bstats uses your location to show local weather.</string>
 </dict>
 </plist>
