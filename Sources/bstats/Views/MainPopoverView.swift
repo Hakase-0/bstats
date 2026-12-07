@@ -110,8 +110,7 @@ struct MainPopoverView: View {
                     }
 
                     // Heavy singleton-backed tabs — kept alive to prevent crashes
-                    FanControlView(fanHistories: aggregator.latestSnapshot.fanHistories,
-                                   fanHistoryStart: aggregator.latestSnapshot.fanHistoryStart)
+                    FanControlView(fanHistories: aggregator.latestSnapshot.fanHistories)
                         .opacity(selectedTab == .fanControl ? 1 : 0)
                         .allowsHitTesting(selectedTab == .fanControl)
                         .frame(maxHeight: selectedTab == .fanControl ? .infinity : 0)

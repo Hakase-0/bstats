@@ -8,8 +8,6 @@ struct FanControlView: View {
     @EnvironmentObject var settings: SettingsManager
     /// RPM per fan, one point per poll (from the monitor aggregator)
     var fanHistories: [[Double]] = []
-    /// When the fan histories began (bstats launch)
-    var fanHistoryStart: Date = Date()
 
     /// Local slider value — NOT applied to fan until Save is pressed.
     @State private var pendingManualPercent: Double = 0
@@ -528,30 +526,16 @@ struct FanControlView: View {
             ForEach(Array(fanHistories.enumerated()), id: \.offset) { i, history in
                 if !history.isEmpty {
                     VStack(alignment: .leading, spacing: 4) {
-                        HStack {
-                            Text(fanHistories.count > 1 ? "Fan \(i + 1) Speed History (RPM)" : "Fan Speed History (RPM)")
-                                .font(.callout.bold())
-                            Spacer()
-                            Text("last \(Self.span(since: fanHistoryStart))")
-                                .font(.system(size: 11))
-                        }
-                        .foregroundColor(.secondary)
-                        SparklineView(data: history, height: 50, color: settings.theme.accent, snapStep: 500) { v in
+                        Text(fanHistories.count > 1 ? "Fan \(i + 1) Speed History (RPM)" : "Fan Speed History (RPM)")
+                            .font(.callout.bold())
+                            .foregroundColor(.secondary)
+                        SparklineView(data: history, height: 50, color: settings.theme.accent, snapStep: 100) { v in
                             "\(Int(max(v, 0).rounded()))"
                         }
                     }
                 }
             }
         }
-    }
-
-    /// "45s", "12m", "3h 20m", "2d 4h"
-    static func span(since start: Date) -> String {
-        let s = max(Int(Date().timeIntervalSince(start)), 0)
-        if s < 60 { return "\(s)s" }
-        if s < 3600 { return "\(s / 60)m" }
-        if s < 86400 { return "\(s / 3600)h \(s % 3600 / 60)m" }
-        return "\(s / 86400)d \(s % 86400 / 3600)h"
     }
 
     // MARK: - Fan Status

@@ -90,8 +90,7 @@ class MonitorAggregator: ObservableObject {
     private var gpuHistory: [Double] = []
     private var cpuTempHistory: [Double] = []
     private var gpuTempHistory: [Double] = []
-    private var fanHistories: [SessionHistory] = []
-    private var fanHistoryStart = Date()
+    private var fanHistories: [[Double]] = []
     private var memoryHistory: [Double] = []
     private var networkDownHistory: [Double] = []
     private var networkUpHistory: [Double] = []
@@ -318,11 +317,10 @@ class MonitorAggregator: ObservableObject {
         if snapshot.cpuTemperature > 0 { appendHistory(&cpuTempHistory, value: snapshot.cpuTemperature) }
         if snapshot.gpuTemperature > 0 { appendHistory(&gpuTempHistory, value: snapshot.gpuTemperature) }
         if fanHistories.count != snapshot.fanSpeeds.count {
-            fanHistories = Array(repeating: SessionHistory(), count: snapshot.fanSpeeds.count)
-            fanHistoryStart = Date()
+            fanHistories = Array(repeating: [], count: snapshot.fanSpeeds.count)
         }
         for (i, fan) in snapshot.fanSpeeds.enumerated() {
-            fanHistories[i].append(Double(fan.currentRPM))
+            appendHistory(&fanHistories[i], value: Double(fan.currentRPM))
         }
         let memPct = snapshot.memoryTotal > 0 ? Double(snapshot.memoryUsed) / Double(snapshot.memoryTotal) * 100 : 0
         appendHistory(&memoryHistory, value: memPct)
@@ -334,8 +332,7 @@ class MonitorAggregator: ObservableObject {
         snapshot.gpuHistory = gpuHistory
         snapshot.cpuTempHistory = cpuTempHistory
         snapshot.gpuTempHistory = gpuTempHistory
-        snapshot.fanHistories = fanHistories.map(\.points)
-        snapshot.fanHistoryStart = fanHistoryStart
+        snapshot.fanHistories = fanHistories
         snapshot.memoryHistory = memoryHistory
         snapshot.networkDownHistory = networkDownHistory
         snapshot.networkUpHistory = networkUpHistory
@@ -394,26 +391,3 @@ class MonitorAggregator: ObservableObject {
     }
 }
 
-/// History covering the whole session in a fixed number of points. When full,
-/// neighbouring points are averaged in pairs and each point then covers twice as
-/// many samples, so memory and drawing cost stay flat however long bstats runs.
-struct SessionHistory {
-    private(set) var points: [Double] = []
-    private let capacity = 600
-    private var samplesPerPoint = 1
-    private var pendingSum = 0.0
-    private var pendingCount = 0
-
-    mutating func append(_ value: Double) {
-        pendingSum += value
-        pendingCount += 1
-        guard pendingCount >= samplesPerPoint else { return }
-        points.append(pendingSum / Double(pendingCount))
-        pendingSum = 0
-        pendingCount = 0
-        if points.count >= capacity {
-            points = stride(from: 0, to: points.count - 1, by: 2).map { (points[$0] + points[$0 + 1]) / 2 }
-            samplesPerPoint *= 2
-        }
-    }
-}

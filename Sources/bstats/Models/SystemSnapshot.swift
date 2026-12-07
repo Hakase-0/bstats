@@ -92,8 +92,7 @@ struct SystemSnapshot {
     var gpuHistory: [Double] = []
     var cpuTempHistory: [Double] = []           // Celsius
     var gpuTempHistory: [Double] = []           // Celsius
-    var fanHistories: [[Double]] = []           // RPM per fan, whole session (downsampled)
-    var fanHistoryStart: Date = Date()
+    var fanHistories: [[Double]] = []           // RPM, one history per fan
     var memoryHistory: [Double] = []
     var networkDownHistory: [Double] = []
     var networkUpHistory: [Double] = []
