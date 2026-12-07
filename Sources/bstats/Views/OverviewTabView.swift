@@ -109,13 +109,15 @@ struct OverviewTabView: View {
                             Image(systemName: batteryIcon)
                                 .frame(width: 20)
                                 .foregroundColor(batteryColor(snapshot.batteryLevel))
-                            if snapshot.isCharging {
+                            if snapshot.isCharging || snapshot.isPluggedIn {
+                                // Lightning bolt whenever on AC (charging, on hold, or full)
+                                let glyph = "bolt.fill"
                                 // Dark outline for contrast (like Apple's native icon)
-                                Image(systemName: "bolt.fill")
+                                Image(systemName: glyph)
                                     .font(.system(size: 11, weight: .black))
                                     .foregroundColor(Color(nsColor: .windowBackgroundColor))
-                                // Bolt in battery color on top
-                                Image(systemName: "bolt.fill")
+                                // Glyph in battery color on top
+                                Image(systemName: glyph)
                                     .font(.system(size: 9, weight: .bold))
                                     .foregroundColor(batteryColor(snapshot.batteryLevel))
                             }
@@ -126,9 +128,19 @@ struct OverviewTabView: View {
                         HStack(spacing: 8) {
                             Text(String(format: "%.0f%%", snapshot.batteryLevel))
                                 .font(.callout.monospacedDigit().bold())
-                            Text(batteryDetail)
-                                .font(.callout.monospacedDigit())
-                                .foregroundColor(.secondary)
+                            if snapshot.isChargeOnHold {
+                                HStack(spacing: 3) {
+                                    Image(systemName: "pause.circle.fill")
+                                    Text("On hold")
+                                }
+                                .font(.callout)
+                                .foregroundColor(settings.effectiveSecondary)
+                                .help("Plugged in, but macOS is holding the charge (charge limit or Optimized Battery Charging)")
+                            } else {
+                                Text(batteryDetail)
+                                    .font(.callout.monospacedDigit())
+                                    .foregroundColor(.secondary)
+                            }
                         }
                     }
                     ProgressView(value: min(max(snapshot.batteryLevel / 100.0, 0), 1))
@@ -232,7 +244,7 @@ struct OverviewTabView: View {
         if settings.themePreset == .rgb { return settings.theme.accent }
         if pct < 20 { return settings.theme.danger }
         if pct < 50 { return settings.theme.warning }
-        return snapshot.isCharging ? settings.effectiveSecondary : settings.theme.accent
+        return (snapshot.isCharging || snapshot.isPluggedIn) ? settings.effectiveSecondary : settings.theme.accent
     }
 
     private var batteryIcon: String {
@@ -250,6 +262,8 @@ struct OverviewTabView: View {
                 return "\(formatDuration(snapshot.timeToCharge)) to full"
             }
             return "Charging"
+        } else if snapshot.isPluggedIn {
+            return snapshot.isFullyCharged || snapshot.batteryLevel >= 99.5 ? "Fully charged" : "Plugged in"
         } else {
             if snapshot.timeRemaining > 0 {
                 return "\(formatDuration(snapshot.timeRemaining)) remaining"
@@ -374,13 +388,10 @@ struct OverviewTabView: View {
     }
 
     /// Dynamic gauge icon based on actual barometric pressure, adjusted for location elevation.
-    /// Uses the barometric formula to compute expected surface pressure at the location's
-    /// elevation, then maps deviation from normal to the gauge needle position.
+    /// Maps sea-level pressure's deviation from 1013.25 hPa to the gauge needle position.
     private func pressureGaugeIcon(_ hPa: Double) -> String {
-        let w = weather.weather
-        // Expected surface pressure at this elevation (barometric formula approximation)
-        // Sea level standard: 1013.25 hPa, drops ~12 hPa per 100m elevation
-        let expectedPressure = 1013.25 * pow(1 - 0.0000225577 * w.elevation, 5.25588)
+        // Pressure is sea-level (pressure_msl), so compare against standard atmosphere
+        let expectedPressure = 1013.25
         // Typical deviation: ±30 hPa from expected
         let deviation = hPa - expectedPressure  // negative = low pressure, positive = high
         let pct = (deviation + 30) / 60  // maps -30..+30 to 0..1

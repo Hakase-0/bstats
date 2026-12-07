@@ -410,10 +410,17 @@ class SettingsManager: ObservableObject {
     func formatTemp(_ celsius: Double) -> String {
         switch temperatureUnit {
         case .celsius:
-            return String(format: "%.0f°C", celsius)
+            return "\(Self.wholeDegrees(celsius))°C"
         case .fahrenheit:
-            return String(format: "%.0f°F", celsius * 9.0 / 5.0 + 32.0)
+            return "\(Self.wholeDegrees(celsius * 9.0 / 5.0 + 32.0))°F"
         }
+    }
+
+    /// Round to whole degrees as an Int, so values like -0.3 show as "0", not "-0"
+    /// (`String(format: "%.0f")` keeps the sign of negative zero).
+    static func wholeDegrees(_ value: Double) -> Int {
+        guard value.isFinite else { return 0 }
+        return Int(value.rounded())  // .toNearestOrAwayFromZero, same as %.0f
     }
 }
 

@@ -56,6 +56,14 @@ struct SystemSnapshot {
     // Battery
     var batteryLevel: Double = 0                // %
     var isCharging: Bool = false
+    var isPluggedIn: Bool = false
+    var isFullyCharged: Bool = false
+
+    /// Plugged in but intentionally not charging (charge limit / Optimized
+    /// Battery Charging / Low Power hold) — and not simply full.
+    var isChargeOnHold: Bool {
+        isPluggedIn && !isCharging && !isFullyCharged && batteryLevel < 99.5
+    }
     var cycleCount: Int = 0
     var batteryHealth: Double = 0               // %
     var timeRemaining: TimeInterval = 0         // Seconds until empty

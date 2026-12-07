@@ -288,10 +288,13 @@ class WeatherService: NSObject, ObservableObject, CLLocationManagerDelegate {
 
     private func fetchWeather(lat: Double, lon: Double) {
         let urlStr = "https://api.open-meteo.com/v1/forecast?latitude=\(lat)&longitude=\(lon)"
-            + "&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m,surface_pressure,uv_index,visibility,dew_point_2m"
+            + "&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m,pressure_msl,uv_index,visibility,dew_point_2m"
             + "&hourly=temperature_2m,weather_code,precipitation_probability"
             + "&daily=temperature_2m_max,temperature_2m_min,weather_code,precipitation_probability_max,sunrise,sunset"
             + "&temperature_unit=celsius&wind_speed_unit=kmh&forecast_days=14&forecast_hours=24"
+            // Local days/times for the location. Without this, daily highs/lows are
+            // UTC days — in the US evening "today" was actually tomorrow's forecast.
+            + "&timezone=auto"
         guard let url = URL(string: urlStr) else { return }
 
         URLSession.shared.dataTask(with: url) { [weak self] data, _, error in
@@ -305,17 +308,35 @@ class WeatherService: NSObject, ObservableObject, CLLocationManagerDelegate {
             let humidity = current["relative_humidity_2m"] as? Int ?? 0
             let windSpeed = current["wind_speed_10m"] as? Double ?? 0
             let code = current["weather_code"] as? Int ?? 0
-            let pressure = current["surface_pressure"] as? Double ?? 0
+            // Sea-level pressure — what weather reports and other apps show
+            let pressure = current["pressure_msl"] as? Double ?? 0
             let uvIndex = current["uv_index"] as? Double ?? 0
             let visibility = (current["visibility"] as? Double ?? 0) / 1000  // m -> km
             let dewPoint = current["dew_point_2m"] as? Double ?? 0
 
             let (text, icon) = Self.describeWeatherCode(code)
 
-            let iso = ISO8601DateFormatter()
-            iso.formatOptions = [.withFullDate, .withDashSeparatorInDate, .withTime, .withColonSeparatorInTime]
-            let dayFmt = ISO8601DateFormatter()
-            dayFmt.formatOptions = [.withFullDate, .withDashSeparatorInDate]
+            // Hourly / sunrise / sunset times come back in the location's local time
+            // (no offset in the string), so parse them in that timezone.
+            let locationTZ = (json["timezone"] as? String).flatMap(TimeZone.init(identifier:))
+                ?? (json["utc_offset_seconds"] as? Int).flatMap(TimeZone.init(secondsFromGMT:))
+                ?? .current
+            // Open-Meteo sends "2026-12-06T06:59" — no seconds, no offset.
+            // (ISO8601DateFormatter's .withTime requires seconds and returned nil,
+            // which silently dropped all hourly entries and sunrise/sunset.)
+            let iso = DateFormatter()
+            iso.locale = Locale(identifier: "en_US_POSIX")
+            iso.calendar = Calendar(identifier: .gregorian)
+            iso.timeZone = locationTZ
+            iso.dateFormat = "yyyy-MM-dd'T'HH:mm"
+            // Daily entries are calendar dates ("2026-12-06"). Anchor them to local
+            // midnight on this Mac so weekday labels and "Today" line up with the date
+            // (parsing as UTC midnight shifted every label back a day in the Americas).
+            let dayFmt = DateFormatter()
+            dayFmt.locale = Locale(identifier: "en_US_POSIX")
+            dayFmt.calendar = Calendar(identifier: .gregorian)
+            dayFmt.timeZone = .current
+            dayFmt.dateFormat = "yyyy-MM-dd"
 
             // Parse hourly
             var hourly: [HourlyForecast] = []

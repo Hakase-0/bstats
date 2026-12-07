@@ -4,6 +4,8 @@ import IOKit.ps
 struct BatteryInfo {
     var level: Double           // 0-100
     var isCharging: Bool
+    var isPluggedIn: Bool = false    // On AC power (may be charging, held, or full)
+    var isFullyCharged: Bool = false
     var cycleCount: Int
     var health: Double          // 0-100 (max capacity / design capacity)
     var timeRemaining: TimeInterval  // Seconds until empty (discharging)
@@ -33,6 +35,12 @@ class BatteryMonitor {
 
         if let charging = desc[kIOPSIsChargingKey] as? Bool {
             info.isCharging = charging
+        }
+        if let state = desc[kIOPSPowerSourceStateKey] as? String {
+            info.isPluggedIn = state == kIOPSACPowerValue
+        }
+        if let charged = desc[kIOPSIsChargedKey] as? Bool {
+            info.isFullyCharged = charged
         }
 
         // Time remaining on battery

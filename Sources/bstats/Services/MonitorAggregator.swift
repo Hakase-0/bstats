@@ -1,5 +1,6 @@
 import Foundation
 import Combine
+import IOKit.ps
 
 class MonitorAggregator: ObservableObject {
     /// Drives the SwiftUI popover. Only published while the popover is open —
@@ -92,6 +93,8 @@ class MonitorAggregator: ObservableObject {
         _ = system.readCPU()
         _ = network.read()
 
+        observePowerSourceChanges()
+
         // Popover starts closed → start at the background rate
         currentInterval = backgroundPollInterval
         scheduleTimer(interval: backgroundPollInterval, firstFire: 1.0)
@@ -108,6 +111,29 @@ class MonitorAggregator: ObservableObject {
         }
         source.resume()
         timer = source
+    }
+
+    // MARK: - Power source notifications
+
+    private var powerSourceRunLoopSource: CFRunLoopSource?
+    private var batteryDirty = false
+
+    /// macOS posts this when AC is connected/disconnected or charging starts/stops,
+    /// so the plugged-in / on-hold indicator updates instantly instead of waiting
+    /// for the next throttled battery read.
+    private func observePowerSourceChanges() {
+        guard powerSourceRunLoopSource == nil else { return }
+        let context = Unmanaged.passUnretained(self).toOpaque()
+        guard let source = IOPSNotificationCreateRunLoopSource({ ctx in
+            guard let ctx else { return }
+            let me = Unmanaged<MonitorAggregator>.fromOpaque(ctx).takeUnretainedValue()
+            me.pollQueue.async {
+                me.batteryDirty = true
+                me.poll(forcePublish: true)
+            }
+        }, context)?.takeRetainedValue() else { return }
+        CFRunLoopAddSource(CFRunLoopGetMain(), source, .defaultMode)
+        powerSourceRunLoopSource = source
     }
 
     /// Adjust polling rate based on popover visibility.
@@ -132,7 +158,7 @@ class MonitorAggregator: ObservableObject {
         timer = nil
     }
 
-    private func poll() {
+    private func poll(forcePublish: Bool = false) {
         pollCount &+= 1
         let popoverVisible = isPopoverVisible
         let tab = activeTab
@@ -202,6 +228,10 @@ class MonitorAggregator: ObservableObject {
         if pollCount % thermalEveryN == 0 {
             cachedThermal = thermal.read()
             cachedBattery = battery.read()
+            batteryDirty = false
+        } else if batteryDirty {
+            cachedBattery = battery.read()
+            batteryDirty = false
         }
         snapshot.cpuTemperature = cachedThermal.cpuTemp
         snapshot.gpuTemperature = cachedThermal.gpuTemp
@@ -210,6 +240,8 @@ class MonitorAggregator: ObservableObject {
         snapshot.thermalPressure = cachedThermal.pressure
         snapshot.batteryLevel = cachedBattery.level
         snapshot.isCharging = cachedBattery.isCharging
+        snapshot.isPluggedIn = cachedBattery.isPluggedIn
+        snapshot.isFullyCharged = cachedBattery.isFullyCharged
         snapshot.cycleCount = cachedBattery.cycleCount
         snapshot.batteryHealth = cachedBattery.health
         snapshot.timeRemaining = cachedBattery.timeRemaining
@@ -257,7 +289,7 @@ class MonitorAggregator: ObservableObject {
         // Publish to main thread
         // When popover is hidden, only publish every 2 polls to reduce main-thread rendering
         menuBarUpdateCounter &+= 1
-        let shouldPublish = popoverVisible || (menuBarUpdateCounter % menuBarEveryN == 0)
+        let shouldPublish = forcePublish || popoverVisible || (menuBarUpdateCounter % menuBarEveryN == 0)
 
         if shouldPublish {
             DispatchQueue.main.async { [weak self] in

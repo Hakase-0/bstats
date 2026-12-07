@@ -219,8 +219,8 @@ struct WeatherTabView: View {
     // MARK: - Weather Icon
 
     private func pressureGaugeIcon(_ hPa: Double) -> String {
-        let w = weather.weather
-        let expectedPressure = 1013.25 * pow(1 - 0.0000225577 * w.elevation, 5.25588)
+        // Pressure is sea-level (pressure_msl), so compare against standard atmosphere
+        let expectedPressure = 1013.25
         let deviation = hPa - expectedPressure
         let pct = (deviation + 30) / 60
         switch pct {

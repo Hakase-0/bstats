@@ -59,6 +59,8 @@ class StatusBarController: NSObject, ObservableObject {
             .debounce(for: .milliseconds(200), scheduler: RunLoop.main)
             .sink { [weak self] _ in
                 guard let self else { return }
+                // Redraw so theme / widget changes show up immediately
+                self.updateStatusBar(snapshot: self.aggregator.menuBarSnapshot.value)
                 self.aggregator.setMenuBarShowsGPU(self.settings.menuBarSegments.contains { $0.widgetType == .gpu })
                 let newBehavior: NSPopover.Behavior = self.settings.closeOnClickOutside ? .transient : .applicationDefined
                 if self.popover.behavior != newBehavior {
@@ -115,6 +117,15 @@ class StatusBarController: NSObject, ObservableObject {
         var stackedRows: [StackedRow]?  // if set, renders rows with right-aligned numbers + left-aligned labels
     }
 
+    /// Theme colors as NSColors for menu bar drawing (matches the popover:
+    /// accent = CPU / primary series, secondary = GPU / upload, tertiary = memory)
+    private var themeNS: (accent: NSColor, secondary: NSColor, tertiary: NSColor) {
+        let t = settings.theme
+        return (NSColor(t.accent),
+                NSColor(settings.effectiveSecondary),
+                NSColor(settings.effectiveTertiary))
+    }
+
     private func buildSegments(snapshot: SystemSnapshot) -> [Segment] {
         settings.menuBarSegments.compactMap { seg in
             segmentFor(seg, snapshot: snapshot)
@@ -129,7 +140,7 @@ class StatusBarController: NSObject, ObservableObject {
                 label: "CPU",
                 text: String(format: "%.0f%%", snapshot.cpuUsage),
                 graphs: seg.showSparkline && snapshot.cpuHistory.count >= 2
-                    ? [GraphSeries(data: snapshot.cpuHistory, maxValue: 100, color: .systemBlue)] : nil,
+                    ? [GraphSeries(data: snapshot.cpuHistory, maxValue: 100, color: themeNS.accent)] : nil,
                 graphStyle: .barChart
             )
         case .memory:
@@ -140,7 +151,7 @@ class StatusBarController: NSObject, ObservableObject {
                 label: nil,
                 text: "",
                 graphs: seg.showSparkline && snapshot.memoryHistory.count >= 2
-                    ? [GraphSeries(data: snapshot.memoryHistory, maxValue: 100, color: .systemOrange)] : nil,
+                    ? [GraphSeries(data: snapshot.memoryHistory, maxValue: 100, color: themeNS.tertiary)] : nil,
                 stackedRows: [
                     StackedRow(number: String(format: "%.1fG", used), suffix: " used"),
                     StackedRow(number: String(format: "%.1fG", free), suffix: " free"),
@@ -152,7 +163,7 @@ class StatusBarController: NSObject, ObservableObject {
                 label: "GPU",
                 text: String(format: "%.0f%%", snapshot.gpuUsage),
                 graphs: seg.showSparkline && snapshot.gpuHistory.count >= 2
-                    ? [GraphSeries(data: snapshot.gpuHistory, maxValue: 100, color: .systemPurple)] : nil
+                    ? [GraphSeries(data: snapshot.gpuHistory, maxValue: 100, color: themeNS.secondary)] : nil
             )
         case .network:
             let hasDown = snapshot.networkDownHistory.count >= 2
@@ -164,8 +175,8 @@ class StatusBarController: NSObject, ObservableObject {
             )
             var netGraphs: [GraphSeries] = []
             if seg.showSparkline {
-                if hasDown { netGraphs.append(GraphSeries(data: snapshot.networkDownHistory, maxValue: sharedMax, color: .systemGreen)) }
-                if hasUp { netGraphs.append(GraphSeries(data: snapshot.networkUpHistory, maxValue: sharedMax, color: .systemBlue)) }
+                if hasDown { netGraphs.append(GraphSeries(data: snapshot.networkDownHistory, maxValue: sharedMax, color: themeNS.accent)) }
+                if hasUp { netGraphs.append(GraphSeries(data: snapshot.networkUpHistory, maxValue: sharedMax, color: themeNS.secondary)) }
             }
             return Segment(
                 widgetType: .network,
@@ -181,7 +192,8 @@ class StatusBarController: NSObject, ObservableObject {
             return Segment(
                 widgetType: .battery,
                 label: "BAT",
-                text: String(format: "%.0f%%", snapshot.batteryLevel) + (snapshot.isCharging ? "⚡" : "")
+                text: String(format: "%.0f%%", snapshot.batteryLevel)
+                    + (snapshot.isCharging ? "⚡" : snapshot.isPluggedIn ? "\u{23F8}\u{FE0E}" : "")  // ⏸ (text style) = plugged in, not charging
             )
         case .weather:
             let w = weather.weather
@@ -196,7 +208,7 @@ class StatusBarController: NSObject, ObservableObject {
                 widgetType: .temperature,
                 text: settings.formatTemp(snapshot.cpuTemperature),
                 graphs: seg.showSparkline && snapshot.cpuHistory.count >= 2
-                    ? [GraphSeries(data: snapshot.cpuHistory, maxValue: 100, color: .systemRed)] : nil
+                    ? [GraphSeries(data: snapshot.cpuHistory, maxValue: 100, color: themeNS.accent)] : nil
             )
         case .disk:
             return Segment(
