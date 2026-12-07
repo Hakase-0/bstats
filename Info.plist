@@ -9,9 +9,9 @@
     <key>CFBundleIdentifier</key>
     <string>com.bstats.app</string>
     <key>CFBundleVersion</key>
-    <string>2.8.0</string>
+    <string>2.9.0</string>
     <key>CFBundleShortVersionString</key>
-    <string>2.8.0</string>
+    <string>2.9.0</string>
     <key>LSMinimumSystemVersion</key>
     <string>15.0</string>
     <key>LSUIElement</key>
