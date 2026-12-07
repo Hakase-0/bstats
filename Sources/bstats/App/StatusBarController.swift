@@ -72,21 +72,49 @@ class StatusBarController: NSObject, ObservableObject {
 
     // MARK: - Status Bar Update
 
+    /// Fingerprint of what's currently drawn in the menu bar. Every image swap
+    /// makes the system MenuBarAgent re-composite (and possibly re-lay out) the
+    /// menu bar, so skip the swap when nothing visible changed.
+    private var lastRenderSignature: String?
+
     private func updateStatusBar(snapshot: SystemSnapshot) {
         guard let button = statusItem.button else { return }
 
-        button.image = nil
-        button.imagePosition = .imageLeading
-
         let segments = buildSegments(snapshot: snapshot)
+        let signature = renderSignature(segments)
+        guard signature != lastRenderSignature else { return }
+        lastRenderSignature = signature
+
+        // Configure once; never clear the image first. Setting image = nil collapsed
+        // the variable-width item to zero and forced a menu bar relayout, then a
+        // second one when the new image arrived.
+        if !button.title.isEmpty { button.title = "" }
+        if button.imagePosition != .imageLeading { button.imagePosition = .imageLeading }
+
         if segments.isEmpty {
-            button.title = ""
             button.image = NSImage(systemSymbolName: "gauge.with.dots.needle.33percent",
                                    accessibilityDescription: "bstats")
         } else {
-            button.title = ""
             button.image = renderSegments(segments)
         }
+    }
+
+    /// Cheap description of everything that affects the rendered pixels:
+    /// text, graph bar heights quantized to the ~20 px graph height, colors, font.
+    private func renderSignature(_ segments: [Segment]) -> String {
+        var sig = "\(settings.menuBarFont.fontName)|\(settings.menuBarFont.pointSize)|"
+            + "\(settings.menuBarTextColor.rawValue)|\(settings.graphBackground.rawValue)"
+        for seg in segments {
+            sig += "#\(seg.widgetType?.rawValue ?? "")|\(seg.label ?? "")|\(seg.text)"
+            if let rows = seg.stackedRows { sig += rows.map { $0.number + $0.suffix }.joined(separator: ",") }
+            if let icon = seg.icon { sig += "|i\(icon.accessibilityDescription ?? "")" }
+            for g in seg.graphs ?? [] {
+                let maxV = max(g.maxValue, 1)
+                sig += "|g\(g.color.description)"
+                for v in g.data.suffix(40) { sig += ",\(Int((min(v / maxV, 1) * 20).rounded()))" }
+            }
+        }
+        return sig
     }
 
     // MARK: - Segment Building
@@ -138,9 +166,9 @@ class StatusBarController: NSObject, ObservableObject {
             return Segment(
                 widgetType: .cpu,
                 label: "CPU",
-                text: String(format: "%.0f%%", snapshot.cpuUsage),
+                text: String(format: "%.1f%%", snapshot.cpuUsage),
                 graphs: seg.showSparkline && snapshot.cpuHistory.count >= 2
-                    ? [GraphSeries(data: snapshot.cpuHistory, maxValue: 100, color: themeNS.accent)] : nil,
+                    ? [GraphSeries(data: snapshot.cpuHistory, maxValue: percentScale(snapshot.cpuHistory), color: themeNS.accent)] : nil,
                 graphStyle: .barChart
             )
         case .memory:
@@ -151,7 +179,7 @@ class StatusBarController: NSObject, ObservableObject {
                 label: nil,
                 text: "",
                 graphs: seg.showSparkline && snapshot.memoryHistory.count >= 2
-                    ? [GraphSeries(data: snapshot.memoryHistory, maxValue: 100, color: themeNS.tertiary)] : nil,
+                    ? [GraphSeries(data: snapshot.memoryHistory, maxValue: percentScale(snapshot.memoryHistory), color: themeNS.tertiary)] : nil,
                 stackedRows: [
                     StackedRow(number: String(format: "%.1fG", used), suffix: " used"),
                     StackedRow(number: String(format: "%.1fG", free), suffix: " free"),
@@ -161,9 +189,9 @@ class StatusBarController: NSObject, ObservableObject {
             return Segment(
                 widgetType: .gpu,
                 label: "GPU",
-                text: String(format: "%.0f%%", snapshot.gpuUsage),
+                text: String(format: "%.1f%%", snapshot.gpuUsage),
                 graphs: seg.showSparkline && snapshot.gpuHistory.count >= 2
-                    ? [GraphSeries(data: snapshot.gpuHistory, maxValue: 100, color: themeNS.secondary)] : nil
+                    ? [GraphSeries(data: snapshot.gpuHistory, maxValue: percentScale(snapshot.gpuHistory), color: themeNS.secondary)] : nil
             )
         case .network:
             let hasDown = snapshot.networkDownHistory.count >= 2
@@ -209,6 +237,20 @@ class StatusBarController: NSObject, ObservableObject {
                 text: settings.formatTemp(snapshot.cpuTemperature),
                 graphs: seg.showSparkline && snapshot.cpuHistory.count >= 2
                     ? [GraphSeries(data: snapshot.cpuHistory, maxValue: 100, color: themeNS.accent)] : nil
+            )
+        case .power:
+            // Total system power (SMC PSTR) with a sparkline of recent draw
+            let w = snapshot.systemPower
+            let text = w <= 0 ? "--" : w < 10 ? String(format: "%.1fW", w) : String(format: "%.0fW", w)
+            let hist = snapshot.powerHistory
+            return Segment(
+                widgetType: .power,
+                label: "pwr",
+                text: text,
+                graphs: seg.showSparkline && hist.count >= 2
+                    // Auto-scale with 20% headroom; floor at 10 W so idle noise stays flat
+                    ? [GraphSeries(data: hist, maxValue: max((hist.max() ?? 0) * 1.2, 10),
+                                   color: NSColor(settings.theme.warning))] : nil
             )
         case .disk:
             return Segment(
@@ -389,14 +431,15 @@ class StatusBarController: NSObject, ObservableObject {
 
         let templates: (label: String?, text: String)
         switch widgetType {
-        case .cpu:       templates = ("CPU", "100%")
-        case .gpu:       templates = ("GPU", "100%")
+        case .cpu:       templates = ("CPU", "100.0%")
+        case .gpu:       templates = ("GPU", "100.0%")
         case .battery:   templates = ("BAT", "100%⚡")
         case .memory:    templates = (nil, "")  // handled above
         case .network:   templates = ("↓000.0MB/s", "↑000.0MB/s")
         case .temperature: templates = (nil, "-000°F")
         case .weather:   templates = (nil, "-000°F")
         case .disk:      templates = ("0.00 TB", "0.00 TB")
+        case .power:     templates = ("pwr", "88.8W")
         }
         let templateSeg = Segment(widgetType: widgetType, label: templates.label, text: templates.text)
         return measuredTextWidth(templateSeg, mainAttrs: mainAttrs, labelAttrs: labelAttrs, stackedAttrs: stackedAttrs)
@@ -506,10 +549,15 @@ class StatusBarController: NSObject, ObservableObject {
         }
     }
 
+    /// Graph scale for a percentage history: 0–100%, stretched when a value exceeds it.
+    private func percentScale(_ data: [Double]) -> Double {
+        max(100, data.max() ?? 0)
+    }
+
     // MARK: - Text Helpers
 
     private func cpuStr(_ s: SystemSnapshot) -> String {
-        String(format: "CPU %.0f%%", s.cpuUsage)
+        String(format: "CPU %.1f%%", s.cpuUsage)
     }
 
     private func memStr(_ s: SystemSnapshot) -> String {
@@ -543,6 +591,10 @@ class StatusBarController: NSObject, ObservableObject {
     }
 
     // MARK: - Popover
+
+    func showPopover() {
+        if !popover.isShown { togglePopover(nil) }
+    }
 
     func closePopover() {
         if popover.isShown {

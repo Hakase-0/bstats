@@ -70,6 +70,17 @@ struct SystemSnapshot {
     var timeToCharge: TimeInterval = 0          // Seconds until full
     var wattage: Double = 0                     // Current power draw
 
+    // Power (watts)
+    var systemPower: Double = 0          // SMC PSTR — whole system
+    var adapterPower: Double = 0         // SMC PDTR — charger input
+    var batteryPower: Double = 0         // SMC PPBR — out of the battery
+    var cpuPower: Double = 0             // IOReport CPU, or sum of per-app measured CPU
+    var gpuPower: Double = 0             // IOReport GPU Energy
+    var anePower: Double = 0             // IOReport ANE (Neural Engine)
+    var dramPower: Double = 0            // IOReport DRAM
+    var powerHistory: [Double] = []
+    var appPower: [AppPowerInfo] = []
+
     // Disk
     var diskUsed: UInt64 = 0
     var diskTotal: UInt64 = 0
@@ -176,4 +187,17 @@ struct MLXProcessInfo {
     var gpuMemory: UInt64                       // Bytes
     var modelName: String?                      // Detected model name if available
     var tokensPerSecond: Double?                // If inferable from process
+}
+
+extension Double {
+    /// Per-process usage, which can exceed 100% (multiple cores / GPU queues).
+    var processPercent: String { String(format: "%.1f%%", self) }
+}
+
+extension Double {
+    /// Graph axis label: rounded up to a whole percent.
+    var graphAxisPercent: String {
+        let up = (self - 1e-9).rounded(.up)   // tolerance keeps exact integers (42.0 → 42)
+        return String(format: "%.0f%%", max(up, 0))
+    }
 }

@@ -45,6 +45,12 @@ struct GPUInfo {
 class GPUMonitor {
     private let device: MTLDevice?
     private var cachedUtilization: Double = 0
+
+    /// Component power from IOReport's "Energy Model" (watts), sampled by the same
+    /// helper run as GPU utilization. Zero where the chip doesn't report a channel
+    /// (e.g. CPU on M5 reads 0 — per-app CPU energy comes from the kernel instead).
+    struct ComponentPower { var gpu = 0.0, cpu = 0.0, ane = 0.0, dram = 0.0 }
+    private(set) var componentPower = ComponentPower()
     private var pollingQueue = DispatchQueue(label: "gpu.ioreport", qos: .utility)
     private var isPolling = false
     private var helperPath: String?
@@ -58,8 +64,9 @@ class GPUMonitor {
 
     /// Pre-compile the IOReport helper script into a binary for fast execution
     private func compileHelper() {
-        let srcPath = "/tmp/bstats_gpu_helper.swift"
-        let binPath = "/tmp/bstats_gpu_helper"
+        // v2 also prints Energy Model watts; new name so an old cached binary isn't reused
+        let srcPath = "/tmp/bstats_gpu_helper_v2.swift"
+        let binPath = "/tmp/bstats_gpu_helper_v2"
 
         // Only recompile if binary doesn't exist
         if FileManager.default.isExecutableFile(atPath: binPath) {
@@ -131,21 +138,23 @@ class GPUMonitor {
 
     /// Reads per-process GPU time from AGXAccelerator's IOKit AppUsage data,
     /// computes deltas to get recent GPU usage %, and reads memory footprint.
-    private func readGPUProcesses(limit: Int = 10) -> [GPUProcessInfo] {
+    /// Accumulated GPU time (ns) per client PID from AGXAccelerator's AppUsage.
+    /// Also used by PowerMonitor to split GPU energy across apps.
+    func readGPUClientTimes() -> [pid_t: (name: String, gpuTime: UInt64)] {
         var iterator: io_iterator_t = 0
         let matching = IOServiceMatching("AGXAccelerator")
         guard IOServiceGetMatchingServices(kIOMainPortDefault, matching, &iterator) == KERN_SUCCESS else {
-            return []
+            return [:]
         }
         defer { IOObjectRelease(iterator) }
 
         let accel = IOIteratorNext(iterator)
-        guard accel != 0 else { return [] }
+        guard accel != 0 else { return [:] }
         defer { IOObjectRelease(accel) }
 
         var childIter: io_iterator_t = 0
         guard IORegistryEntryGetChildIterator(accel, kIOServicePlane, &childIter) == KERN_SUCCESS else {
-            return []
+            return [:]
         }
         defer { IOObjectRelease(childIter) }
 
@@ -188,6 +197,12 @@ class GPUMonitor {
             IOObjectRelease(child)
             child = IOIteratorNext(childIter)
         }
+        return currentGPUTimes
+    }
+
+    private func readGPUProcesses(limit: Int = 10) -> [GPUProcessInfo] {
+        let currentGPUTimes = readGPUClientTimes()
+        guard !currentGPUTimes.isEmpty else { return [] }
 
         // Step 2: Compute GPU usage % from deltas
         let now = Date()
@@ -243,17 +258,38 @@ class GPUMonitor {
     let stateGetCount: (@convention(c) (NSDictionary) -> Int32) = f("IOReportStateGetCount")
     let stateGetName: (@convention(c) (NSDictionary, Int32) -> CFString?) = f("IOReportStateGetNameForIndex")
     let stateGetResidency: (@convention(c) (NSDictionary, Int32) -> Int64) = f("IOReportStateGetResidency")
+    let mergeChannels: (@convention(c) (CFMutableDictionary, CFDictionary, CFTypeRef?) -> Void) = f("IOReportMergeChannels")
+    let simpleInt: (@convention(c) (NSDictionary, Int32) -> Int64) = f("IOReportSimpleGetIntegerValue")
+    let chName: (@convention(c) (NSDictionary) -> Unmanaged<CFString>?) = f("IOReportChannelGetChannelName")
+    let chUnit: (@convention(c) (NSDictionary) -> Unmanaged<CFString>?) = f("IOReportChannelGetUnitLabel")
     guard let ch = copyChannels("GPU Stats" as CFString, nil)?.takeUnretainedValue() else { print("0"); exit(0) }
     guard let m = CFDictionaryCreateMutableCopy(kCFAllocatorDefault, 0, ch) else { print("0"); exit(0) }
+    if let em = copyChannels("Energy Model" as CFString, nil)?.takeUnretainedValue() { mergeChannels(m, em, nil) }
     var so: Unmanaged<CFMutableDictionary>?
     guard let sub = createSub(nil, m, &so, 0, nil)?.takeUnretainedValue(), let sb = so?.takeUnretainedValue() else { print("0"); exit(0) }
     guard let s1 = createSamples(sub, sb, nil)?.takeUnretainedValue() else { print("0"); exit(0) }
+    let t0 = Date()
     Thread.sleep(forTimeInterval: 0.5)
     guard let s2 = createSamples(sub, sb, nil)?.takeUnretainedValue() else { print("0"); exit(0) }
     guard let d = createDelta(s1, s2, nil)?.takeUnretainedValue() else { print("0"); exit(0) }
     guard let chs = (d as NSDictionary)["IOReportChannels"] as? [NSDictionary] else { print("0"); exit(0) }
+    let dt = max(Date().timeIntervalSince(t0), 0.05)
     var busy: Int64 = 0, idle: Int64 = 0
+    var gpuW = 0.0, cpuW = 0.0, aneW = 0.0, dramW = 0.0
     for c in chs {
+        if (c["IOReportGroupName"] as? String) == "Energy Model" {
+            let name = (chName(c)?.takeUnretainedValue() as String?) ?? ""
+            let unit = (chUnit(c)?.takeUnretainedValue() as String?) ?? ""
+            let div: Double = unit == "mJ" ? 1e3 : unit == "uJ" ? 1e6 : unit == "nJ" ? 1e9 : 0
+            guard div > 0 else { continue }
+            let w = Double(simpleInt(c, 0)) / div / dt
+            // Same channel selection as macmon / powermetrics
+            if name == "GPU Energy" { gpuW += w }
+            else if name.hasSuffix("CPU Energy") { cpuW += w }
+            else if name.hasPrefix("ANE") { aneW += w }
+            else if name.hasPrefix("DRAM") { dramW += w }
+            continue
+        }
         guard (c["IOReportSubGroupName"] as? String) == "GPU Performance States" else { continue }
         let sc = stateGetCount(c)
         for i in 0..<sc {
@@ -263,7 +299,8 @@ class GPUMonitor {
         }
     }
     let t = busy + idle
-    print(t > 0 ? String(format: "%.1f", Double(busy)/Double(t)*100) : "0")
+    let util = t > 0 ? Double(busy)/Double(t)*100 : 0
+    print(String(format: "%.1f %.3f %.3f %.3f %.3f", util, gpuW, cpuW, aneW, dramW))
     """
 
     /// Trigger an IOReport GPU utilization sample. Called externally by MonitorAggregator
@@ -304,11 +341,16 @@ class GPUMonitor {
             let data = pipe.fileHandleForReading.readDataToEndOfFile()
             proc.waitUntilExit()
 
-            guard let output = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
-                  let util = Double(output) else { return }
+            // Output: "<util%> <gpuW> <cpuW> <aneW> <dramW>"
+            guard let output = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) else { return }
+            let f = output.split(separator: " ").compactMap { Double($0) }
+            guard let util = f.first else { return }
+            let power = ComponentPower(gpu: f.count > 1 ? f[1] : 0, cpu: f.count > 2 ? f[2] : 0,
+                                       ane: f.count > 3 ? f[3] : 0, dram: f.count > 4 ? f[4] : 0)
 
             DispatchQueue.main.async {
                 self.cachedUtilization = util
+                self.componentPower = power
             }
         }
     }

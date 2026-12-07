@@ -18,7 +18,7 @@ struct MemoryTabView: View {
                     .foregroundColor(.secondary)
 
                 SparklineView(data: snapshot.memoryHistory, height: 50, color: settings.effectiveTertiary) { v in
-                    String(format: "%.0f%%", v)
+                    v.graphAxisPercent
                 }
             }
             .padding(.horizontal, 4)
@@ -99,7 +99,7 @@ struct MemoryTabView: View {
                         .foregroundColor(.secondary)
                 }
                 Spacer()
-                Text(String(format: "%.0f%% pressure", snapshot.memoryPressure))
+                Text(String(format: "%.1f%% pressure", snapshot.memoryPressure))
                     .font(.callout.monospacedDigit())
                     .foregroundColor(pressureColor(snapshot.memoryPressure))
             }

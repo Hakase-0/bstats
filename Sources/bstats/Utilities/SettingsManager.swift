@@ -176,8 +176,29 @@ enum GraphBackground: String, Codable, CaseIterable {
 }
 
 class SettingsManager: ObservableObject {
+    init() {
+        migrateVisibleTabs()
+    }
+
+    /// Tabs the saved visible-tab list already knew about. When a release adds a
+    /// default-visible tab, it's inserted for existing users instead of staying hidden
+    /// because their saved list predates it.
+    @AppStorage("knownTabs") private var knownTabsCSV: String = ""
+
+    private func migrateVisibleTabs() {
+        let all = PopoverTab.allCases.map(\.rawValue)
+        defer { knownTabsCSV = all.joined(separator: ",") }
+        guard !visibleTabsJSON.isEmpty else { return }  // never customized → defaults apply
+        // Lists saved before this migration existed knew the original ten tabs
+        let known = knownTabsCSV.isEmpty
+            ? Set(["overview", "cpu", "memory", "gpu", "network", "mlx", "bluetooth", "weather", "fanControl", "privacy"])
+            : Set(knownTabsCSV.split(separator: ",").map(String.init))
+        let newTabs = PopoverTab.allCases.filter { $0.defaultVisible && !known.contains($0.rawValue) }
+        for tab in newTabs { setTabVisible(tab, visible: true) }
+    }
+
     @AppStorage("closeOnClickOutside") var closeOnClickOutside: Bool = true
-    @AppStorage("updateInterval") var updateInterval: TimeInterval = 2.0
+    @AppStorage("updateInterval") var updateInterval: TimeInterval = 1.0
     @AppStorage("launchAtLogin") var launchAtLogin: Bool = false
     @AppStorage("showMLXTab") var showMLXTab: Bool = true
     @AppStorage("temperatureUnit") var temperatureUnit: TemperatureUnit = .celsius
@@ -271,13 +292,19 @@ class SettingsManager: ObservableObject {
     // Menu bar segments — ordered list of widgets to display
     @AppStorage("menuBarSegmentsJSON") private var menuBarSegmentsJSON: String = ""
 
+    /// Decoded cache keyed by raw JSON — read on every menu bar update
+    private var segmentsCache: (json: String, segments: [MenuBarSegment])?
+
     var menuBarSegments: [MenuBarSegment] {
         get {
-            guard let data = menuBarSegmentsJSON.data(using: .utf8),
-                  let segments = try? JSONDecoder().decode([MenuBarSegment].self, from: data),
-                  !segments.isEmpty else {
-                return Self.defaultSegments
+            if let c = segmentsCache, c.json == menuBarSegmentsJSON { return c.segments }
+            var segments = Self.defaultSegments
+            if let data = menuBarSegmentsJSON.data(using: .utf8),
+               let decoded = try? JSONDecoder().decode([MenuBarSegment].self, from: data),
+               !decoded.isEmpty {
+                segments = decoded
             }
+            segmentsCache = (menuBarSegmentsJSON, segments)
             return segments
         }
         set {
@@ -340,7 +367,19 @@ class SettingsManager: ObservableObject {
         saveVisibleTabs(tabs)
     }
 
+    /// Decoded-tab cache keyed by the raw JSON. Tab buttons ask isTabVisible for
+    /// every tab on every popover render — decoding JSON each time was ~100
+    /// decodes per refresh.
+    private var visibleTabsCache: (json: String, tabs: [PopoverTab])?
+
     private func loadVisibleTabs() -> [PopoverTab] {
+        if let c = visibleTabsCache, c.json == visibleTabsJSON { return c.tabs }
+        let tabs = decodeVisibleTabs()
+        visibleTabsCache = (visibleTabsJSON, tabs)
+        return tabs
+    }
+
+    private func decodeVisibleTabs() -> [PopoverTab] {
         guard let data = visibleTabsJSON.data(using: .utf8),
               let tabs = try? JSONDecoder().decode([PopoverTab].self, from: data),
               !tabs.isEmpty else {

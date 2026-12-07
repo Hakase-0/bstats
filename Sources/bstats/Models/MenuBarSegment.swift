@@ -3,7 +3,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 enum WidgetType: String, Codable, CaseIterable, Identifiable {
-    case cpu, memory, gpu, network, battery, weather, temperature, disk
+    case cpu, memory, gpu, network, battery, weather, temperature, disk, power
 
     var id: String { rawValue }
 
@@ -17,6 +17,7 @@ enum WidgetType: String, Codable, CaseIterable, Identifiable {
         case .weather:     return "Weather"
         case .temperature: return "Temp"
         case .disk:        return "Disk"
+        case .power:       return "Power"
         }
     }
 
@@ -30,6 +31,7 @@ enum WidgetType: String, Codable, CaseIterable, Identifiable {
         case .weather:     return "cloud.sun.fill"
         case .temperature: return "thermometer.medium"
         case .disk:        return "internaldrive"
+        case .power:       return "bolt.fill"
         }
     }
 
@@ -44,6 +46,7 @@ enum WidgetType: String, Codable, CaseIterable, Identifiable {
         case .weather:     return .yellow
         case .temperature: return .red
         case .disk:        return .gray
+        case .power:       return .yellow
         }
     }
 
@@ -58,12 +61,13 @@ enum WidgetType: String, Codable, CaseIterable, Identifiable {
         case .weather:     return theme.warning
         case .temperature: return theme.danger
         case .disk:        return theme.muted
+        case .power:       return theme.warning
         }
     }
 
     var supportsSparkline: Bool {
         switch self {
-        case .cpu, .memory, .gpu, .network: return true
+        case .cpu, .memory, .gpu, .network, .power: return true
         default: return false
         }
     }

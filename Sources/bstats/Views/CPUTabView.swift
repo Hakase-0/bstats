@@ -17,7 +17,7 @@ struct CPUTabView: View {
                     .font(.callout.bold())
                     .foregroundColor(.secondary)
                 SparklineView(data: snapshot.cpuHistory, height: 50, color: settings.theme.accent) { v in
-                    String(format: "%.0f%%", v)
+                    v.graphAxisPercent
                 }
             }
             .padding(.horizontal, 4)
@@ -62,7 +62,7 @@ struct CPUTabView: View {
             }
             Spacer()
             VStack(alignment: .trailing) {
-                Text(String(format: "%.0f%%", snapshot.cpuUsage))
+                Text(String(format: "%.1f%%", snapshot.cpuUsage))
                     .font(.title2.monospacedDigit().bold())
                 Text(settings.formatTemp(snapshot.cpuTemperature))
                     .font(.callout.monospacedDigit())
@@ -155,7 +155,7 @@ struct CPUTabView: View {
                     Text("CPU")
                         .font(.callout.bold())
                         .foregroundColor(.secondary)
-                        .frame(width: 50, alignment: .trailing)
+                        .frame(width: 66, alignment: .trailing)
                 }
                 .padding(.horizontal, 4)
 
@@ -172,10 +172,12 @@ struct CPUTabView: View {
                             .font(.callout.monospacedDigit())
                             .foregroundColor(.secondary)
                             .frame(width: 50, alignment: .trailing)
-                        Text(String(format: "%.1f%%", proc.cpuUsage))
+                        // Per-process CPU is % of one core, so multithreaded apps exceed 100%
+                        Text(proc.cpuUsage.processPercent)
                             .font(.callout.monospacedDigit())
                             .foregroundColor(proc.cpuUsage > 50 ? settings.theme.danger : proc.cpuUsage > 20 ? settings.theme.warning : .secondary)
-                            .frame(width: 50, alignment: .trailing)
+                            .lineLimit(1)
+                            .frame(width: 66, alignment: .trailing)
                     }
                     .padding(.horizontal, 4)
                 }
@@ -231,22 +233,13 @@ struct CoreCell: View {
                     .font(.system(size: 11).bold())
                     .foregroundColor(tint)
                 Spacer()
-                Text(String(format: "%.0f%%", usage))
+                Text(String(format: "%.1f%%", usage))
                     .font(.system(size: 11).monospacedDigit().bold())
                     .foregroundColor(usageColor(usage))
             }
 
             // Usage bar
-            GeometryReader { geo in
-                ZStack(alignment: .leading) {
-                    RoundedRectangle(cornerRadius: 3)
-                        .fill(Color.secondary.opacity(0.1))
-                    RoundedRectangle(cornerRadius: 3)
-                        .fill(barColor(usage))
-                        .frame(width: geo.size.width * CGFloat(min(usage / 100, 1.0)))
-                }
-            }
-            .frame(height: 8)
+            UsageBar(percent: usage, color: barColor(usage), height: 8)
 
             // Frequency
             Text(freqGHz > 0 ? String(format: "%.1f GHz", freqGHz) : "Idle")

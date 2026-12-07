@@ -2,7 +2,7 @@ import SwiftUI
 
 /// All possible tabs in the main popover, with consistent icons and labels.
 enum PopoverTab: String, CaseIterable, Codable, Identifiable {
-    case overview, cpu, memory, gpu, network, mlx, bluetooth, weather, fanControl, privacy
+    case overview, cpu, memory, gpu, power, network, mlx, bluetooth, weather, fanControl, privacy
 
     var id: String { rawValue }
 
@@ -12,6 +12,7 @@ enum PopoverTab: String, CaseIterable, Codable, Identifiable {
         case .cpu:         return "CPU"
         case .memory:      return "Mem"
         case .gpu:         return "GPU"
+        case .power:       return "Power"
         case .network:     return "Net"
         case .mlx:         return "MLX"
         case .bluetooth:   return "BT"
@@ -29,6 +30,7 @@ enum PopoverTab: String, CaseIterable, Codable, Identifiable {
         case .cpu:         return "cpu"
         case .memory:      return "memorychip"
         case .gpu:         return "rectangle.3.group"
+        case .power:       return "bolt.fill"
         case .network:     return "network"
         case .mlx:         return "point.3.connected.trianglepath.dotted"
         case .bluetooth:   return ""
@@ -91,6 +93,8 @@ struct MainPopoverView: View {
                         MemoryTabView(snapshot: aggregator.latestSnapshot)
                     case .gpu:
                         GPUTabView(snapshot: aggregator.latestSnapshot)
+                    case .power:
+                        PowerTabView(snapshot: aggregator.latestSnapshot)
                     case .network:
                         NetworkTabView(snapshot: aggregator.latestSnapshot)
                     case .mlx:
@@ -130,6 +134,12 @@ struct MainPopoverView: View {
                 .stroke(settings.theme.accent.opacity(0.25), lineWidth: 1.5)
         )
         .clipShape(RoundedRectangle(cornerRadius: 10))
+        .onReceive(NotificationCenter.default.publisher(for: .selectPopoverTab)) { note in
+            if let raw = note.object as? String, let tab = PopoverTab(rawValue: raw),
+               visibleTabs.contains(tab) {
+                selectedTab = tab
+            }
+        }
         .onChange(of: selectedTab, initial: true) { _, tab in
             // Let the aggregator skip work for tabs that aren't on screen
             aggregator.setActiveTab(tab)

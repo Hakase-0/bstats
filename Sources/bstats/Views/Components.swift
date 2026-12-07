@@ -27,10 +27,49 @@ struct MetricRow: View {
                         .foregroundColor(.secondary)
                 }
             }
-            ProgressView(value: min(max(progress, 0), 1))
-                .tint(tint)
+            UsageBar(percent: progress * 100, color: tint)
         }
         .padding(.horizontal, 4)
+    }
+}
+
+// MARK: - Usage Bar
+
+/// Themed horizontal bar for a percentage.
+///
+/// Used instead of `ProgressView`, whose macOS bar ignores `.tint` in a non-key
+/// window (the menu bar popover usually is one) and falls back to the system
+/// accent color — blue by default. Values above 100% stay visible: the scale
+/// stretches to fit, a tick marks 100%, and the part past it is drawn in the
+/// overflow color.
+struct UsageBar: View {
+    let percent: Double
+    let color: Color
+    var overflowColor: Color = Color(red: 0.95, green: 0.35, blue: 0.35)
+    var height: CGFloat = 6
+
+    var body: some View {
+        GeometryReader { geo in
+            let w = geo.size.width
+            let p = percent.isFinite ? max(percent, 0) : 0
+            let scale = max(p, 100)
+            let fillW = w * CGFloat(p / scale)
+            let mark = w * CGFloat(100 / scale)
+            ZStack(alignment: .leading) {
+                Rectangle().fill(Color.secondary.opacity(0.15))
+                Rectangle().fill(color).frame(width: min(fillW, mark))
+                if p > 100 {
+                    Rectangle().fill(overflowColor)
+                        .frame(width: fillW - mark)
+                        .offset(x: mark)
+                    Rectangle().fill(Color.primary.opacity(0.8))
+                        .frame(width: 1.5)
+                        .offset(x: mark - 0.75)
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: height / 2))
+        }
+        .frame(height: height)
     }
 }
 

@@ -16,7 +16,7 @@ struct OverviewTabView: View {
             // CPU history graph
             if settings.showCPUGraph {
                 graphSection(title: "CPU History", data: snapshot.cpuHistory) { v in
-                    String(format: "%.0f%%", v)
+                    v.graphAxisPercent
                 }
             }
 
@@ -25,7 +25,7 @@ struct OverviewTabView: View {
                 MetricRow(
                     icon: "cpu",
                     label: "CPU",
-                    value: String(format: "%.0f%%", snapshot.cpuUsage),
+                    value: String(format: "%.1f%%", snapshot.cpuUsage),
                     detail: settings.formatTemp(snapshot.cpuTemperature),
                     progress: snapshot.cpuUsage / 100.0,
                     tint: colorForUsage(snapshot.cpuUsage)
@@ -35,7 +35,7 @@ struct OverviewTabView: View {
             // GPU history graph
             if settings.showGPUGraph {
                 graphSection(title: "GPU History", data: snapshot.gpuHistory) { v in
-                    String(format: "%.0f%%", v)
+                    v.graphAxisPercent
                 }
             }
 
@@ -44,7 +44,7 @@ struct OverviewTabView: View {
                 MetricRow(
                     icon: "rectangle.3.group",
                     label: "GPU",
-                    value: String(format: "%.0f%%", snapshot.gpuUsage),
+                    value: String(format: "%.1f%%", snapshot.gpuUsage),
                     detail: settings.formatTemp(snapshot.gpuTemperature),
                     progress: snapshot.gpuUsage / 100.0,
                     tint: colorForUsage(snapshot.gpuUsage)
@@ -54,7 +54,7 @@ struct OverviewTabView: View {
             // Memory history graph
             if settings.showMemoryGraph {
                 graphSection(title: "Memory History", data: snapshot.memoryHistory) { v in
-                    String(format: "%.0f%%", v)
+                    v.graphAxisPercent
                 }
             }
 
@@ -143,8 +143,7 @@ struct OverviewTabView: View {
                             }
                         }
                     }
-                    ProgressView(value: min(max(snapshot.batteryLevel / 100.0, 0), 1))
-                        .tint(batteryColor(snapshot.batteryLevel))
+                    UsageBar(percent: snapshot.batteryLevel, color: batteryColor(snapshot.batteryLevel))
                 }
                 .padding(.horizontal, 4)
             }

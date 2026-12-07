@@ -422,6 +422,16 @@ class ThermalMonitor {
         return Int(output.bytes.0)
     }
 
+    /// Read an SMC power key in watts (Apple Silicon `flt `), e.g.
+    /// PSTR = total system power, PDTR = power-adapter input, PPBR = battery.
+    /// Readable without root. Returns nil if the key doesn't exist on this Mac.
+    func readPowerWatts(_ key: String) -> Double? {
+        guard let r = readSMCKey(key),
+              let w = parseFloat(r.bytes, dataType: r.dataType, dataSize: r.dataSize),
+              w.isFinite, w >= 0, w < 2000 else { return nil }
+        return w
+    }
+
     /// Get the maximum RPM for a fan.
     func getFanMaxRPM(fanIndex: Int) -> Int {
         return readFanRPM(key: "F\(fanIndex)Mx") ?? 6000

@@ -93,6 +93,21 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
 
+        // bstats://open | close | toggle — show/hide the popover (bindable to a
+        // keyboard shortcut via Shortcuts.app "Open URL")
+        switch url.host {
+        case "open":
+            // Optional ?tab=<name>, e.g. bstats://open?tab=power
+            if let tab = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+                .queryItems?.first(where: { $0.name == "tab" })?.value {
+                NotificationCenter.default.post(name: .selectPopoverTab, object: tab)
+            }
+            statusBarController?.showPopover(); return
+        case "close":  statusBarController?.closePopover(); return
+        case "toggle": statusBarController?.togglePopover(nil); return
+        default: break
+        }
+
         guard url.host == "activate",
               let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
               let sessionId = components.queryItems?.first(where: { $0.name == "session_id" })?.value else {
@@ -114,8 +129,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
 
+        // Every environment object a settings subview reads must be injected here —
+        // CitySearchField reads WeatherService, and a missing one is a hard crash.
         let settingsView = SettingsView()
             .environmentObject(settingsManager)
+            .environmentObject(weatherService)
 
         let hostingController = NSHostingController(rootView: settingsView)
         let window = NSWindow(contentViewController: hostingController)
@@ -133,6 +151,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
 extension Notification.Name {
     static let openSettings = Notification.Name("openSettings")
+    static let selectPopoverTab = Notification.Name("selectPopoverTab")
 }
 
 extension UserDefaults {

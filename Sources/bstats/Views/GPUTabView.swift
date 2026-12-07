@@ -47,11 +47,10 @@ struct GPUTabView: View {
                     }
                 }
 
-                ProgressView(value: snapshot.gpuUsage / 100.0)
-                    .tint(colorForUsage(snapshot.gpuUsage))
+                UsageBar(percent: snapshot.gpuUsage, color: colorForUsage(snapshot.gpuUsage))
 
                 SparklineView(data: snapshot.gpuHistory, height: 50, color: settings.theme.accent) { v in
-                    String(format: "%.0f%%", v)
+                    v.graphAxisPercent
                 }
             }
             .padding(.horizontal, 4)
@@ -84,8 +83,8 @@ struct GPUTabView: View {
 
                 if snapshot.gpuMemoryTotal > 0 {
                     let pct = Double(snapshot.gpuMemoryUsed) / Double(snapshot.gpuMemoryTotal)
-                    ProgressView(value: min(pct, 1.0))
-                        .tint(pct > 0.9 ? settings.theme.danger : pct > 0.8 ? settings.theme.warning : settings.theme.accent)
+                    UsageBar(percent: pct * 100,
+                             color: pct > 0.9 ? settings.theme.danger : pct > 0.8 ? settings.theme.warning : settings.theme.accent)
                 }
             }
             .padding(.horizontal, 4)
@@ -114,7 +113,7 @@ struct GPUTabView: View {
                         Text("GPU")
                             .font(.callout.bold())
                             .foregroundColor(.secondary)
-                            .frame(width: 45, alignment: .trailing)
+                            .frame(width: 66, alignment: .trailing)
                         Text("Memory")
                             .font(.callout.bold())
                             .foregroundColor(.secondary)
@@ -133,10 +132,13 @@ struct GPUTabView: View {
 
                             Spacer()
 
-                            Text(proc.gpuUsage >= 0.1 ? String(format: "%.1f%%", proc.gpuUsage) : "–")
+                            // GPU time is summed across parallel GPU queues, so a busy
+                            // process can exceed 100%
+                            Text(proc.gpuUsage >= 0.1 ? proc.gpuUsage.processPercent : "–")
                                 .font(.callout.monospacedDigit())
                                 .foregroundColor(proc.gpuUsage > 50 ? settings.theme.danger : proc.gpuUsage > 10 ? settings.theme.accent : .secondary)
-                                .frame(width: 45, alignment: .trailing)
+                                .lineLimit(1)
+                                .frame(width: 66, alignment: .trailing)
 
                             Text(formatBytes(proc.memoryFootprint))
                                 .font(.callout.monospacedDigit())

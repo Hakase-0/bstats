@@ -754,7 +754,7 @@ struct SettingsView: View {
 
             if updateManager.isDownloading {
                 VStack(spacing: 8) {
-                    ProgressView(value: updateManager.downloadProgress)
+                    UsageBar(percent: updateManager.downloadProgress * 100, color: settings.theme.accent)
                         .frame(width: 200)
                     Text("Downloading update…")
                         .font(.caption)
