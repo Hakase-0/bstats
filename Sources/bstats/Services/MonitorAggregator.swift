@@ -36,10 +36,11 @@ class MonitorAggregator: ObservableObject {
     // of the poll interval — so a 1 s refresh only speeds up the cheap readings
     // (CPU %, memory, network counters) instead of multiplying subprocess spawns.
     private enum Job: Hashable {
-        case thermal, bluetooth, mlx, cpuFreq, gpuSample, nettop, gpuProcesses, processes, powerApps
+        case thermal, chipTemps, bluetooth, mlx, cpuFreq, gpuSample, nettop, gpuProcesses, processes, powerApps
     }
     private static let cadence: [Job: TimeInterval] = [
         .thermal: 10,       // SMC temps/fans + battery
+        .chipTemps: 2,      // CPU/GPU temps only — feeds the temperature graphs
         .bluetooth: 10,     // Bluetooth tab only
         .mlx: 10,           // process command-line scan
         .cpuFreq: 10,       // subprocess + 0.3 s sample
@@ -87,6 +88,10 @@ class MonitorAggregator: ObservableObject {
     // Persistent history arrays — mutated in place instead of copy-on-append
     private var cpuHistory: [Double] = []
     private var gpuHistory: [Double] = []
+    private var cpuTempHistory: [Double] = []
+    private var gpuTempHistory: [Double] = []
+    private var fanHistories: [SessionHistory] = []
+    private var fanHistoryStart = Date()
     private var memoryHistory: [Double] = []
     private var networkDownHistory: [Double] = []
     private var networkUpHistory: [Double] = []
@@ -244,6 +249,14 @@ class MonitorAggregator: ObservableObject {
             cachedBattery = battery.read()
             batteryDirty = false
         }
+        if due(.chipTemps) {
+            let t = thermal.readChipTemps()
+            cachedThermal.cpuTemp = t.cpu
+            cachedThermal.gpuTemp = t.gpu
+            // Fan RPM rides along (one SMC read per fan) for the Fans tab graph
+            let rpms = thermal.readFanCurrentRPMs(count: cachedThermal.fans.count)
+            for (i, rpm) in rpms.enumerated() { if let rpm { cachedThermal.fans[i].currentRPM = rpm } }
+        }
         snapshot.cpuTemperature = cachedThermal.cpuTemp
         snapshot.gpuTemperature = cachedThermal.gpuTemp
         snapshot.ssdTemperature = cachedThermal.ssdTemp
@@ -302,6 +315,15 @@ class MonitorAggregator: ObservableObject {
         // ── History: mutate in place, no copy ──
         appendHistory(&cpuHistory, value: snapshot.cpuUsage)
         appendHistory(&gpuHistory, value: snapshot.gpuUsage)
+        if snapshot.cpuTemperature > 0 { appendHistory(&cpuTempHistory, value: snapshot.cpuTemperature) }
+        if snapshot.gpuTemperature > 0 { appendHistory(&gpuTempHistory, value: snapshot.gpuTemperature) }
+        if fanHistories.count != snapshot.fanSpeeds.count {
+            fanHistories = Array(repeating: SessionHistory(), count: snapshot.fanSpeeds.count)
+            fanHistoryStart = Date()
+        }
+        for (i, fan) in snapshot.fanSpeeds.enumerated() {
+            fanHistories[i].append(Double(fan.currentRPM))
+        }
         let memPct = snapshot.memoryTotal > 0 ? Double(snapshot.memoryUsed) / Double(snapshot.memoryTotal) * 100 : 0
         appendHistory(&memoryHistory, value: memPct)
         appendHistory(&networkDownHistory, value: snapshot.downloadRate)
@@ -310,6 +332,10 @@ class MonitorAggregator: ObservableObject {
 
         snapshot.cpuHistory = cpuHistory
         snapshot.gpuHistory = gpuHistory
+        snapshot.cpuTempHistory = cpuTempHistory
+        snapshot.gpuTempHistory = gpuTempHistory
+        snapshot.fanHistories = fanHistories.map(\.points)
+        snapshot.fanHistoryStart = fanHistoryStart
         snapshot.memoryHistory = memoryHistory
         snapshot.networkDownHistory = networkDownHistory
         snapshot.networkUpHistory = networkUpHistory
@@ -365,5 +391,29 @@ class MonitorAggregator: ObservableObject {
             array.removeFirst()
         }
         array.append(value)
+    }
+}
+
+/// History covering the whole session in a fixed number of points. When full,
+/// neighbouring points are averaged in pairs and each point then covers twice as
+/// many samples, so memory and drawing cost stay flat however long bstats runs.
+struct SessionHistory {
+    private(set) var points: [Double] = []
+    private let capacity = 600
+    private var samplesPerPoint = 1
+    private var pendingSum = 0.0
+    private var pendingCount = 0
+
+    mutating func append(_ value: Double) {
+        pendingSum += value
+        pendingCount += 1
+        guard pendingCount >= samplesPerPoint else { return }
+        points.append(pendingSum / Double(pendingCount))
+        pendingSum = 0
+        pendingCount = 0
+        if points.count >= capacity {
+            points = stride(from: 0, to: points.count - 1, by: 2).map { (points[$0] + points[$0 + 1]) / 2 }
+            samplesPerPoint *= 2
+        }
     }
 }

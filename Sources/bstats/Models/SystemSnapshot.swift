@@ -90,6 +90,10 @@ struct SystemSnapshot {
     // History (sparkline data)
     var cpuHistory: [Double] = []
     var gpuHistory: [Double] = []
+    var cpuTempHistory: [Double] = []           // Celsius
+    var gpuTempHistory: [Double] = []           // Celsius
+    var fanHistories: [[Double]] = []           // RPM per fan, whole session (downsampled)
+    var fanHistoryStart: Date = Date()
     var memoryHistory: [Double] = []
     var networkDownHistory: [Double] = []
     var networkUpHistory: [Double] = []

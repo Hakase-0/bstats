@@ -1,5 +1,6 @@
 import SwiftUI
 import ServiceManagement
+import UniformTypeIdentifiers
 
 struct SettingsView: View {
     @EnvironmentObject var settings: SettingsManager
@@ -140,12 +141,15 @@ struct SettingsView: View {
     // MARK: - Tab Active Bar
 
     private var visibleTabs: [PopoverTab] {
-        PopoverTab.allCases.filter { settings.isTabVisible($0) }
+        settings.orderedVisibleTabs
     }
 
     private var hiddenTabs: [PopoverTab] {
         PopoverTab.allCases.filter { !settings.isTabVisible($0) }
     }
+
+    /// Tab being dragged in the Visible Tabs editor.
+    @State private var draggingTab: PopoverTab?
 
     private var tabActiveBar: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -167,10 +171,21 @@ struct SettingsView: View {
                                 settings.setTabVisible(tab, visible: false)
                             }
                         }
+                        .opacity(draggingTab == tab ? 0.4 : 1)
+                        .onDrag {
+                            draggingTab = tab
+                            return NSItemProvider(object: tab.rawValue as NSString)
+                        }
+                        .onDrop(of: [.text], delegate: TabReorderDropDelegate(
+                            target: tab, settings: settings, dragging: $draggingTab))
                     }
                 }
                 .padding(.vertical, 4)
                 .padding(.horizontal, 2)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                // Dropping on empty space: a hidden tab is added at the end
+                .onDrop(of: [.text], delegate: TabAreaDropDelegate(
+                    showsTabs: true, settings: settings, dragging: $draggingTab))
             }
             .frame(height: 32)
             .background(
@@ -193,10 +208,17 @@ struct SettingsView: View {
                     TabPillView(tab: tab, isActive: false, theme: settings.theme) {
                         settings.setTabVisible(tab, visible: true)
                     }
+                    .onDrag {
+                        draggingTab = tab
+                        return NSItemProvider(object: tab.rawValue as NSString)
+                    }
                 }
             }
             .padding(6)
-            .frame(minHeight: 32)
+            .frame(maxWidth: .infinity, minHeight: 32)
+            // Dropping an active tab here hides it
+            .onDrop(of: [.text], delegate: TabAreaDropDelegate(
+                showsTabs: false, settings: settings, dragging: $draggingTab))
             .background(
                 RoundedRectangle(cornerRadius: 6)
                     .fill(Color.secondary.opacity(0.05))
@@ -865,6 +887,52 @@ struct TabPillView: View {
         .contentShape(Rectangle())
         .onTapGesture(perform: action)
         .onHover { hovering = $0 }
-        .help(isActive ? "Click to remove" : "Click to add")
+        .help(isActive ? "Click to remove · drag to reorder" : "Click or drag up to add")
+    }
+}
+
+// MARK: - Tab Drag & Drop
+
+/// Drop onto an active tab pill: the dragged tab takes its slot. Active tabs move
+/// live as the pointer passes over others; a hidden tab is inserted on drop.
+private struct TabReorderDropDelegate: DropDelegate {
+    let target: PopoverTab
+    let settings: SettingsManager
+    @Binding var dragging: PopoverTab?
+
+    func dropEntered(info: DropInfo) {
+        guard let tab = dragging, tab != target, settings.isTabVisible(tab) else { return }
+        withAnimation(.easeInOut(duration: 0.15)) { settings.moveTab(tab, to: target) }
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
+
+    func performDrop(info: DropInfo) -> Bool {
+        defer { dragging = nil }
+        guard let tab = dragging else { return false }
+        if !settings.isTabVisible(tab) { settings.moveTab(tab, to: target) }
+        return true
+    }
+}
+
+/// Drop onto the Active bar's empty space (adds a hidden tab at the end) or onto
+/// the Available pool (hides an active tab, keeping at least one).
+private struct TabAreaDropDelegate: DropDelegate {
+    let showsTabs: Bool
+    let settings: SettingsManager
+    @Binding var dragging: PopoverTab?
+
+    func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
+
+    func performDrop(info: DropInfo) -> Bool {
+        defer { dragging = nil }
+        guard let tab = dragging else { return false }
+        let visible = settings.isTabVisible(tab)
+        if showsTabs, !visible {
+            settings.setTabVisible(tab, visible: true)
+        } else if !showsTabs, visible, settings.orderedVisibleTabs.count > 1 {
+            settings.setTabVisible(tab, visible: false)
+        }
+        return true
     }
 }

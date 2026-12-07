@@ -63,7 +63,7 @@ struct PrivacyTabView: View {
                 Text("Privacy Monitor")
                     .font(.callout.bold())
                 Text("Real-time privacy overview")
-                    .font(.system(size: 10))
+                    .font(.callout)
                     .foregroundColor(.secondary)
             }
             Spacer()
@@ -84,7 +84,7 @@ struct PrivacyTabView: View {
                 .fill(active ? activeColor : Color.secondary.opacity(0.3))
                 .frame(width: 6, height: 6)
             Image(systemName: icon)
-                .font(.system(size: 10))
+                .font(.system(size: 11))
                 .foregroundColor(active ? activeColor : .secondary)
         }
         .help(active ? "\(label) is in use" : "\(label) not in use")
@@ -100,7 +100,7 @@ struct PrivacyTabView: View {
                     selectedCategory = cat
                 } label: {
                     Text(cat.rawValue)
-                        .font(.system(size: 11, weight: isSelected ? .semibold : .regular))
+                        .font(.callout.weight(isSelected ? .semibold : .regular))
                         .padding(.horizontal, 10)
                         .padding(.vertical, 5)
                         .frame(maxWidth: .infinity)
@@ -140,19 +140,19 @@ struct PrivacyTabView: View {
             // Network summary
             HStack {
                 Image(systemName: "network")
-                    .font(.system(size: 12))
+                    .font(.callout)
                     .foregroundColor(settings.theme.accent)
                 Text("Active Network")
-                    .font(.system(size: 11, weight: .medium))
+                    .font(.callout.weight(.medium))
                 Spacer()
                 Text("\(snapshot.networkConnections.count) apps")
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.callout.weight(.semibold))
                     .foregroundColor(settings.theme.accent)
                 Text("·")
                     .foregroundColor(.secondary)
                 let totalConns = snapshot.networkConnections.reduce(0) { $0 + $1.totalConnections }
                 Text("\(totalConns) connections")
-                    .font(.system(size: 11))
+                    .font(.callout)
                     .foregroundColor(.secondary)
             }
 
@@ -175,10 +175,10 @@ struct PrivacyTabView: View {
                 .foregroundColor(active ? activeColor : .secondary.opacity(0.4))
 
             Text(title)
-                .font(.system(size: 10, weight: .medium))
+                .font(.system(size: 11, weight: .medium))
 
             Text(active ? "In Use" : "Not Active")
-                .font(.system(size: 9))
+                .font(.system(size: 10))
                 .foregroundColor(active ? activeColor : .secondary)
         }
         .frame(maxWidth: .infinity)
@@ -210,11 +210,11 @@ struct PrivacyTabView: View {
             } else {
                 HStack {
                     Text("Apps with network activity")
-                        .font(.system(size: 10, weight: .bold))
+                        .font(.callout.bold())
                         .foregroundColor(.secondary)
                     Spacer()
                     Text("\(snapshot.networkConnections.count) apps")
-                        .font(.system(size: 10))
+                        .font(.system(size: 11))
                         .foregroundColor(.secondary)
                 }
 
@@ -230,17 +230,17 @@ struct PrivacyTabView: View {
             appIconView(pid: app.pid, name: app.name, size: 14)
 
             Text(app.name)
-                .font(.system(size: 11))
+                .font(.callout)
                 .lineLimit(1)
 
             Spacer()
 
             Text("\(app.totalConnections)")
-                .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                .font(.callout.monospacedDigit().weight(.semibold))
                 .foregroundColor(settings.theme.accent)
 
             Text("conn")
-                .font(.system(size: 9))
+                .font(.system(size: 10))
                 .foregroundColor(.secondary)
         }
     }
@@ -254,21 +254,21 @@ struct PrivacyTabView: View {
                 appIconView(pid: app.pid, name: app.name, size: 16)
 
                 Text(app.name)
-                    .font(.system(size: 11, weight: .medium))
+                    .font(.callout.weight(.medium))
                     .lineLimit(1)
 
                 Text("PID \(app.pid)")
-                    .font(.system(size: 9, design: .monospaced))
+                    .font(.system(size: 10).monospacedDigit())
                     .foregroundColor(.secondary)
 
                 Spacer()
 
                 Text("\(app.totalConnections)")
-                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                    .font(.callout.monospacedDigit().weight(.semibold))
                     .foregroundColor(settings.theme.accent)
 
                 Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
-                    .font(.system(size: 9))
+                    .font(.system(size: 10))
                     .foregroundColor(.secondary)
             }
             .padding(.vertical, 6)
@@ -285,26 +285,26 @@ struct PrivacyTabView: View {
                     ForEach(app.connections.prefix(20)) { conn in
                         HStack(spacing: 4) {
                             Text(conn.proto)
-                                .font(.system(size: 8, weight: .bold, design: .monospaced))
+                                .font(.system(size: 10, weight: .bold).monospacedDigit())
                                 .foregroundColor(conn.proto == "TCP" ? settings.theme.accent : settings.effectiveSecondary)
                                 .frame(width: 24)
 
                             Text("\(conn.remoteAddress):\(conn.remotePort)")
-                                .font(.system(size: 9, design: .monospaced))
+                                .font(.system(size: 10).monospacedDigit())
                                 .lineLimit(1)
                                 .foregroundColor(.primary)
 
                             Spacer()
 
                             Text(conn.state)
-                                .font(.system(size: 8, design: .monospaced))
+                                .font(.system(size: 10).monospacedDigit())
                                 .foregroundColor(conn.state == "ESTABLISHED" ? settings.theme.accent : .secondary)
                         }
                         .padding(.horizontal, 16)
                     }
                     if app.connections.count > 20 {
                         Text("+ \(app.connections.count - 20) more")
-                            .font(.system(size: 9))
+                            .font(.system(size: 10))
                             .foregroundColor(.secondary)
                             .padding(.horizontal, 16)
                     }
@@ -354,21 +354,21 @@ struct PrivacyTabView: View {
             // Header — entire row is clickable
             HStack(spacing: 6) {
                 Image(systemName: permissionIcon(service))
-                    .font(.system(size: 11))
+                    .font(.callout)
                     .foregroundColor(settings.theme.accent)
                     .frame(width: 16)
 
                 Text(service)
-                    .font(.system(size: 11, weight: .medium))
+                    .font(.callout.weight(.medium))
 
                 Spacer()
 
                 Text("\(allowed)/\(entries.count)")
-                    .font(.system(size: 10, design: .monospaced))
+                    .font(.system(size: 11).monospacedDigit())
                     .foregroundColor(.secondary)
 
                 Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
-                    .font(.system(size: 9))
+                    .font(.system(size: 10))
                     .foregroundColor(.secondary)
             }
             .padding(.vertical, 6)
@@ -390,13 +390,13 @@ struct PrivacyTabView: View {
                                 .frame(width: 5, height: 5)
 
                             Text(entry.appName)
-                                .font(.system(size: 10))
+                                .font(.system(size: 11))
                                 .lineLimit(1)
 
                             Spacer()
 
                             Text(entry.allowed ? "Allowed" : "Denied")
-                                .font(.system(size: 9))
+                                .font(.system(size: 10))
                                 .foregroundColor(entry.allowed ? settings.theme.accent : settings.theme.danger)
                         }
                         .padding(.horizontal, 26)
@@ -418,9 +418,9 @@ struct PrivacyTabView: View {
 
             VStack(alignment: .leading, spacing: 1) {
                 Text("Full Disk Access required")
-                    .font(.system(size: 11, weight: .medium))
+                    .font(.callout.weight(.medium))
                 Text("Grant FDA in System Settings to view app permissions")
-                    .font(.system(size: 9))
+                    .font(.system(size: 10))
                     .foregroundColor(.secondary)
             }
 
@@ -429,10 +429,7 @@ struct PrivacyTabView: View {
             Button("Open Settings") {
                 NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!)
             }
-            .font(.system(size: 10))
-            .buttonStyle(.borderedProminent)
-            .tint(settings.theme.accent)
-            .controlSize(.small)
+            .buttonStyle(ThemedButtonStyle(color: settings.theme.accent))
         }
         .padding(8)
         .background(

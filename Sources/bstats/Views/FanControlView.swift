@@ -6,6 +6,10 @@ struct FanControlView: View {
     @ObservedObject private var fanController = FanController.shared
     @ObservedObject private var helperManager = FanHelperManager.shared
     @EnvironmentObject var settings: SettingsManager
+    /// RPM per fan, one point per poll (from the monitor aggregator)
+    var fanHistories: [[Double]] = []
+    /// When the fan histories began (bstats launch)
+    var fanHistoryStart: Date = Date()
 
     /// Local slider value — NOT applied to fan until Save is pressed.
     @State private var pendingManualPercent: Double = 0
@@ -64,6 +68,11 @@ struct FanControlView: View {
 
                 Divider()
 
+                // RPM over time
+                if fanHistories.contains(where: { !$0.isEmpty }) {
+                    fanHistoryView
+                }
+
                 // Live fan status
                 fanStatusView
             }
@@ -90,9 +99,9 @@ struct FanControlView: View {
 
             VStack(alignment: .leading, spacing: 1) {
                 Text("Admin access required")
-                    .font(.system(size: 11, weight: .medium))
+                    .font(.callout.weight(.medium))
                 Text("Fan control needs elevated privileges to write to SMC")
-                    .font(.system(size: 10))
+                    .font(.system(size: 11))
                     .foregroundColor(.secondary)
             }
 
@@ -108,17 +117,9 @@ struct FanControlView: View {
                     }
                 }
             } label: {
-                if isEnabling {
-                    ProgressView()
-                        .controlSize(.small)
-                } else {
-                    Text("Enable")
-                        .font(.system(size: 11, weight: .medium))
-                }
+                Text(isEnabling ? "Enabling…" : "Enable")
             }
-            .buttonStyle(.borderedProminent)
-            .tint(settings.theme.accent)
-            .controlSize(.small)
+            .buttonStyle(ThemedButtonStyle(color: settings.theme.accent))
             .disabled(isEnabling)
         }
         .padding(8)
@@ -166,11 +167,11 @@ struct FanControlView: View {
                     }
                 } label: {
                     Text(mode.rawValue)
-                        .font(.system(size: 11, weight: isSelected ? .semibold : .regular))
+                        .font(.callout.weight(isSelected ? .semibold : .regular))
                         .padding(.horizontal, 10)
                         .padding(.vertical, 5)
                         .frame(maxWidth: .infinity)
-                        .foregroundColor(isSelected ? .white : Color(white: 0.6))
+                        .foregroundColor(isSelected ? .white : .secondary)
                         .background(
                             RoundedRectangle(cornerRadius: 6)
                                 .fill(isSelected ? settings.theme.accent.opacity(0.55) : Color.secondary.opacity(0.1))
@@ -204,10 +205,10 @@ struct FanControlView: View {
                 if autoSaved {
                     HStack(spacing: 4) {
                         Image(systemName: "checkmark.circle.fill")
-                            .font(.system(size: 11))
+                            .font(.callout)
                             .foregroundColor(settings.theme.accent)
                         Text("Auto mode applied")
-                            .font(.system(size: 11))
+                            .font(.callout)
                             .foregroundColor(.secondary)
                     }
                 }
@@ -217,9 +218,7 @@ struct FanControlView: View {
                     autoSaved = true
                     DispatchQueue.main.asyncAfter(deadline: .now() + 2) { autoSaved = false }
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(settings.theme.accent)
-                .controlSize(.small)
+                .buttonStyle(ThemedButtonStyle(color: settings.theme.accent))
             }
         }
         .padding(.vertical, 4)
@@ -255,15 +254,15 @@ struct FanControlView: View {
                 if manualSaved {
                     HStack(spacing: 4) {
                         Image(systemName: "checkmark.circle.fill")
-                            .font(.system(size: 11))
+                            .font(.callout)
                             .foregroundColor(settings.theme.accent)
                         Text("Applied: \(Int(fanController.manualPercent))%")
-                            .font(.system(size: 11))
+                            .font(.callout)
                             .foregroundColor(.secondary)
                     }
                 } else if fanController.manualPercent > 0 {
                     Text("Current: \(Int(fanController.manualPercent))%")
-                        .font(.system(size: 11))
+                        .font(.callout)
                         .foregroundColor(.secondary)
                 }
 
@@ -277,9 +276,7 @@ struct FanControlView: View {
                         manualSaved = false
                     }
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(settings.theme.accent)
-                .controlSize(.small)
+                .buttonStyle(ThemedButtonStyle(color: settings.theme.accent))
                 .disabled(pendingManualPercent == fanController.manualPercent || !helperManager.isConnected)
             }
 
@@ -310,7 +307,7 @@ struct FanControlView: View {
                         .frame(width: 50, alignment: .leading)
                     Spacer()
                 }
-                .font(.system(size: 9, weight: .bold))
+                .font(.system(size: 10, weight: .bold))
                 .foregroundColor(.secondary)
                 .padding(.horizontal, 4)
 
@@ -333,11 +330,8 @@ struct FanControlView: View {
                     fanController.resetCurveToDefault()
                 } label: {
                     Text("Reset")
-                        .font(.system(size: 11))
-                        .frame(minWidth: 48)
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
+                .buttonStyle(ThemedButtonStyle(color: settings.theme.accent, kind: .secondary))
 
                 // Add Point
                 Button {
@@ -347,11 +341,8 @@ struct FanControlView: View {
                     )
                 } label: {
                     Label("Add Point", systemImage: "plus")
-                        .font(.system(size: 11))
-                        .frame(minWidth: 48)
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
+                .buttonStyle(ThemedButtonStyle(color: settings.theme.accent, kind: .secondary))
 
                 Spacer()
 
@@ -359,9 +350,9 @@ struct FanControlView: View {
                 if curveSaved {
                     HStack(spacing: 3) {
                         Image(systemName: "checkmark")
-                            .font(.system(size: 9, weight: .bold))
+                            .font(.system(size: 10, weight: .bold))
                         Text("Applied")
-                            .font(.system(size: 10))
+                            .font(.system(size: 11))
                     }
                     .foregroundColor(settings.theme.accent)
                 }
@@ -373,12 +364,8 @@ struct FanControlView: View {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 2) { curveSaved = false }
                 } label: {
                     Text("Apply")
-                        .font(.system(size: 11))
-                        .frame(minWidth: 52)
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(settings.theme.accent)
-                .controlSize(.small)
+                .buttonStyle(ThemedButtonStyle(color: settings.theme.accent))
                 .disabled(!helperManager.isConnected)
             }
         }
@@ -457,12 +444,12 @@ struct FanControlView: View {
             } label: {
                 HStack(spacing: 4) {
                     Image(systemName: "waveform.path")
-                        .font(.system(size: 10))
+                        .font(.system(size: 11))
                     Text(presetDisplayName)
-                        .font(.system(size: 11, weight: .medium))
+                        .font(.callout.weight(.medium))
                         .lineLimit(1)
                     Image(systemName: "chevron.down")
-                        .font(.system(size: 8))
+                        .font(.system(size: 10))
                         .foregroundColor(.secondary)
                 }
                 .padding(.horizontal, 8)
@@ -482,7 +469,7 @@ struct FanControlView: View {
                 HStack(spacing: 4) {
                     TextField("Name", text: $newPresetName)
                         .textFieldStyle(.roundedBorder)
-                        .font(.system(size: 11))
+                        .font(.callout)
                         .frame(width: 100)
                         .onSubmit { commitSavePreset() }
 
@@ -508,9 +495,9 @@ struct FanControlView: View {
                 } label: {
                     HStack(spacing: 3) {
                         Image(systemName: "plus")
-                            .font(.system(size: 9))
+                            .font(.system(size: 10))
                         Text("Save")
-                            .font(.system(size: 11))
+                            .font(.callout)
                     }
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
@@ -534,12 +521,45 @@ struct FanControlView: View {
         showSavePreset = false
     }
 
+    // MARK: - Fan History
+
+    private var fanHistoryView: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            ForEach(Array(fanHistories.enumerated()), id: \.offset) { i, history in
+                if !history.isEmpty {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text(fanHistories.count > 1 ? "Fan \(i + 1) Speed History (RPM)" : "Fan Speed History (RPM)")
+                                .font(.callout.bold())
+                            Spacer()
+                            Text("last \(Self.span(since: fanHistoryStart))")
+                                .font(.system(size: 11))
+                        }
+                        .foregroundColor(.secondary)
+                        SparklineView(data: history, height: 50, color: settings.theme.accent, snapStep: 500) { v in
+                            "\(Int(max(v, 0).rounded()))"
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// "45s", "12m", "3h 20m", "2d 4h"
+    static func span(since start: Date) -> String {
+        let s = max(Int(Date().timeIntervalSince(start)), 0)
+        if s < 60 { return "\(s)s" }
+        if s < 3600 { return "\(s / 60)m" }
+        if s < 86400 { return "\(s / 3600)h \(s % 3600 / 60)m" }
+        return "\(s / 86400)d \(s % 86400 / 3600)h"
+    }
+
     // MARK: - Fan Status
 
     private var fanStatusView: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("Status")
-                .font(.system(size: 10, weight: .bold))
+                .font(.callout.bold())
                 .foregroundColor(.secondary)
 
             // Use a fixed array of possible fan indices (0-3) and filter by fanCount.
@@ -554,16 +574,16 @@ struct FanControlView: View {
 
                     HStack(spacing: 8) {
                         Image(systemName: actual > 0 ? "fan.fill" : "fan")
-                            .font(.system(size: 12))
+                            .font(.callout)
                             .foregroundColor(actual > 0 ? settings.theme.accent : .secondary)
 
                         VStack(alignment: .leading, spacing: 2) {
                             HStack {
                                 Text("Fan \(i + 1)")
-                                    .font(.system(size: 11, weight: .medium))
+                                    .font(.callout.weight(.medium))
                                 Spacer()
                                 Text("\(actual) RPM")
-                                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                                    .font(.callout.monospacedDigit().weight(.semibold))
                                     .foregroundColor(settings.theme.accent)
                             }
 
@@ -582,16 +602,16 @@ struct FanControlView: View {
                             HStack {
                                 if isControlled, let target = fanController.appliedRPM[i] {
                                     Text("Target: \(target) RPM")
-                                        .font(.system(size: 9, design: .monospaced))
+                                        .font(.system(size: 10).monospacedDigit())
                                         .foregroundColor(.secondary)
                                 } else {
                                     Text("Auto")
-                                        .font(.system(size: 9))
+                                        .font(.system(size: 10))
                                         .foregroundColor(.secondary)
                                 }
                                 Spacer()
                                 Text("\(Int(pct * 100))% of \(maxRPM)")
-                                    .font(.system(size: 9, design: .monospaced))
+                                    .font(.system(size: 10).monospacedDigit())
                                     .foregroundColor(.secondary)
                             }
                         }
@@ -602,8 +622,8 @@ struct FanControlView: View {
     }
 
     private func rpmColor(_ pct: Double) -> Color {
-        if pct < 0.4 { return settings.theme.accent }
-        if pct < 0.7 { return settings.effectiveSecondary }
+        if pct < 0.5 { return settings.theme.accent }
+        if pct < 0.8 { return settings.effectiveSecondary }
         return settings.theme.danger
     }
 }
@@ -723,7 +743,7 @@ struct DraggableFanCurveChart: View {
                     let cx = xFor(pt.temperature, in: geo.size)
                     let cy = yFor(pt.fanPercent, in: geo.size)
                     Text(String(format: "%.0f°C | %.0f%%", pt.temperature, pt.fanPercent))
-                        .font(.system(size: 10, weight: .medium, design: .monospaced))
+                        .font(.system(size: 11, weight: .medium).monospacedDigit())
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
                         .background(
@@ -750,7 +770,7 @@ struct DraggableFanCurveChart: View {
 
                 if pct > 0 {
                     Text("\(pct)%")
-                        .font(.system(size: 8))
+                        .font(.system(size: 10))
                         .foregroundColor(.secondary.opacity(0.6))
                         .position(x: 16, y: y)
                 }
@@ -764,7 +784,7 @@ struct DraggableFanCurveChart: View {
                 .stroke(Color.secondary.opacity(0.1), lineWidth: 0.5)
 
                 Text("\(temp)°")
-                    .font(.system(size: 8))
+                    .font(.system(size: 10))
                     .foregroundColor(.secondary.opacity(0.6))
                     .position(x: x, y: size.height - 8)
             }
@@ -801,7 +821,7 @@ struct CurvePointRow: View {
             if isEditingTemp {
                 TextField("°C", text: $tempEditText)
                     .textFieldStyle(.roundedBorder)
-                    .font(.system(size: 11, design: .monospaced))
+                    .font(.callout.monospacedDigit())
                     .frame(width: 50)
                     .focused($tempFieldFocused)
                     .onSubmit { commitTempEdit() }
@@ -819,7 +839,7 @@ struct CurvePointRow: View {
                     }
             } else {
                 Text(String(format: "%.0f°C", point.temperature))
-                    .font(.system(size: 11, design: .monospaced))
+                    .font(.callout.monospacedDigit())
                     .frame(width: 44, alignment: .trailing)
                     .padding(.horizontal, 3)
                     .padding(.vertical, 1)
@@ -837,7 +857,7 @@ struct CurvePointRow: View {
 
             // Fan percent
             Text(String(format: "%.0f%%", point.fanPercent))
-                .font(.system(size: 11, weight: .medium, design: .monospaced))
+                .font(.callout.monospacedDigit().weight(.medium))
                 .foregroundColor(accentColor)
                 .frame(width: 36, alignment: .trailing)
 
@@ -848,7 +868,7 @@ struct CurvePointRow: View {
 
             // Delete
             Image(systemName: "xmark.circle.fill")
-                .font(.system(size: 11))
+                .font(.callout)
                 .foregroundColor(.secondary.opacity(canDelete ? 0.5 : 0.15))
                 .contentShape(Rectangle())
                 .onTapGesture {

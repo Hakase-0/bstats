@@ -348,21 +348,27 @@ class SettingsManager: ObservableObject {
         return visible.contains(tab)
     }
 
+    /// Visible tabs in the user's chosen order.
+    var orderedVisibleTabs: [PopoverTab] { loadVisibleTabs() }
+
     func setTabVisible(_ tab: PopoverTab, visible: Bool) {
         var tabs = loadVisibleTabs()
         if visible {
-            if !tabs.contains(tab) {
-                // Insert at the correct position based on allCases order
-                let allOrder = PopoverTab.allCases
-                let insertIndex = tabs.firstIndex { existing in
-                    guard let existingIdx = allOrder.firstIndex(of: existing),
-                          let newIdx = allOrder.firstIndex(of: tab) else { return false }
-                    return existingIdx > newIdx
-                } ?? tabs.endIndex
-                tabs.insert(tab, at: insertIndex)
-            }
+            if !tabs.contains(tab) { tabs.append(tab) }
         } else {
             tabs.removeAll { $0 == tab }
+        }
+        saveVisibleTabs(tabs)
+    }
+
+    /// Move `tab` into `target`'s slot in the tab bar, showing it if it was hidden.
+    func moveTab(_ tab: PopoverTab, to target: PopoverTab) {
+        var tabs = loadVisibleTabs()
+        guard tab != target, let to = tabs.firstIndex(of: target) else { return }
+        if let from = tabs.firstIndex(of: tab) {
+            tabs.move(fromOffsets: IndexSet(integer: from), toOffset: to > from ? to + 1 : to)
+        } else {
+            tabs.insert(tab, at: to)
         }
         saveVisibleTabs(tabs)
     }
@@ -386,7 +392,8 @@ class SettingsManager: ObservableObject {
             // Default: all tabs with defaultVisible = true
             return PopoverTab.allCases.filter { $0.defaultVisible }
         }
-        return tabs
+        var seen = Set<PopoverTab>()
+        return tabs.filter { seen.insert($0).inserted }
     }
 
     private func saveVisibleTabs(_ tabs: [PopoverTab]) {

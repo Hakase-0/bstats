@@ -85,6 +85,9 @@ struct SparklineView: View {
     /// Upper bound the zoomed window may not extend past (e.g. 100 for percentages)
     /// unless the data itself exceeds it. The floor is always 0.
     var upperLimit: Double? = nil
+    /// When set, the min and max snap outward to multiples of this (e.g. 1000 →
+    /// 1000–2000 RPM) so the axis shows round numbers.
+    var snapStep: Double? = nil
     var formatValue: ((Double) -> String)? = nil
     @EnvironmentObject var settings: SettingsManager
 
@@ -102,6 +105,12 @@ struct SparklineView: View {
             let top = max(upperLimit ?? .infinity, dMax)
             if hi > top { lo -= hi - top; hi = top }
             if lo < 0 { hi = min(hi - lo, top); lo = 0 }
+        }
+        if let step = snapStep, step > 0 {
+            lo = max((lo / step).rounded(.down) * step, 0)
+            hi = (hi / step).rounded(.up) * step
+            if hi <= lo { hi = lo + step }
+            return (lo, hi)
         }
         return (lo, max(hi, lo + 1))
     }
@@ -331,4 +340,79 @@ func formatBytes(_ bytes: UInt64) -> String {
         return String(format: "%.1f KB", val / 1024)
     }
     return "\(bytes) B"
+}
+
+// MARK: - Themed Button
+
+/// Button drawn in the theme's colors.
+///
+/// Used instead of `.borderedProminent` / `.bordered`, which in the menu bar
+/// popover (a non-key window) ignore `.tint` and render in the system accent or
+/// flat gray, and whose `.small` control size makes them shorter than the text
+/// around them.
+struct ThemedButtonStyle: ButtonStyle {
+    enum Kind { case primary, secondary }
+    var color: Color
+    var kind: Kind = .primary
+
+    func makeBody(configuration: Configuration) -> some View {
+        StyledLabel(configuration: configuration, color: color, kind: kind)
+    }
+
+    private struct StyledLabel: View {
+        let configuration: Configuration
+        let color: Color
+        let kind: Kind
+        @Environment(\.isEnabled) private var isEnabled
+
+        var body: some View {
+            let primary = kind == .primary
+            configuration.label
+                .font(.callout.weight(.medium))
+                .lineLimit(1)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .frame(minWidth: 56)
+                .foregroundColor(primary ? color.readableText : .primary)
+                .background(
+                    RoundedRectangle(cornerRadius: 6)
+                        .fill(primary ? color : Color.secondary.opacity(0.15))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6)
+                        .fill(Color.black.opacity(configuration.isPressed ? 0.15 : 0))
+                )
+                .contentShape(RoundedRectangle(cornerRadius: 6))
+                .opacity(isEnabled ? 1 : 0.4)
+        }
+    }
+}
+
+extension Color {
+    /// Black or white, whichever reads better on this color.
+    var readableText: Color {
+        guard let c = NSColor(self).usingColorSpace(.sRGB) else { return .white }
+        let lum = 0.2126 * c.redComponent + 0.7152 * c.greenComponent + 0.0722 * c.blueComponent
+        return lum > 0.6 ? .black : .white
+    }
+}
+
+// MARK: - Temperature Graph
+
+/// Titled temperature history (data in °C, labels in the user's unit).
+struct TemperatureGraph: View {
+    let title: String
+    let data: [Double]
+    @EnvironmentObject var settings: SettingsManager
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+                .font(.callout.bold())
+                .foregroundColor(.secondary)
+            SparklineView(data: data, height: 50, color: settings.theme.warning, minSpan: 5) { v in
+                settings.formatTemp(v)
+            }
+        }
+    }
 }

@@ -492,12 +492,12 @@ class StatusBarController: NSObject, ObservableObject {
             }
             fillPath.line(to: NSPoint(x: inset.minX + CGFloat(points.count - 1) * step, y: inset.minY))
             fillPath.close()
-            s.color.withAlphaComponent(0.2).setFill()
+            s.color.withAlphaComponent(0.45).setFill()
             fillPath.fill()
 
             // Line
             let linePath = NSBezierPath()
-            linePath.lineWidth = 1.0
+            linePath.lineWidth = 1.25
             for (i, value) in points.enumerated() {
                 let x = inset.minX + CGFloat(i) * step
                 let y = inset.minY + CGFloat(min(value / clampedMax, 1.0)) * inset.height
@@ -507,7 +507,7 @@ class StatusBarController: NSObject, ObservableObject {
                     linePath.line(to: NSPoint(x: x, y: y))
                 }
             }
-            s.color.withAlphaComponent(0.8).setStroke()
+            s.color.setStroke()
             linePath.stroke()
         }
     }

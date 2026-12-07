@@ -60,7 +60,7 @@ struct MainPopoverView: View {
 
     /// Visible tabs, respecting user settings
     private var visibleTabs: [PopoverTab] {
-        PopoverTab.allCases.filter { settings.isTabVisible($0) }
+        settings.orderedVisibleTabs
     }
 
     /// Returns the icon for a tab, with dynamic weather icon when available.
@@ -110,7 +110,8 @@ struct MainPopoverView: View {
                     }
 
                     // Heavy singleton-backed tabs — kept alive to prevent crashes
-                    FanControlView()
+                    FanControlView(fanHistories: aggregator.latestSnapshot.fanHistories,
+                                   fanHistoryStart: aggregator.latestSnapshot.fanHistoryStart)
                         .opacity(selectedTab == .fanControl ? 1 : 0)
                         .allowsHitTesting(selectedTab == .fanControl)
                         .frame(maxHeight: selectedTab == .fanControl ? .infinity : 0)
@@ -256,7 +257,7 @@ struct TabBarButton<Icon: View>: View {
     @EnvironmentObject var settings: SettingsManager
 
     private var visibleTabs: [PopoverTab] {
-        PopoverTab.allCases.filter { settings.isTabVisible($0) }
+        settings.orderedVisibleTabs
     }
 
     var body: some View {

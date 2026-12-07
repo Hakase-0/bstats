@@ -52,6 +52,11 @@ struct GPUTabView: View {
                 SparklineView(data: snapshot.gpuHistory, height: 50, color: settings.theme.accent, minSpan: 5, upperLimit: 100) { v in
                     v.graphAxisPercent
                 }
+
+                if !snapshot.gpuTempHistory.isEmpty {
+                    TemperatureGraph(title: "Temperature History", data: snapshot.gpuTempHistory)
+                        .padding(.top, 6)
+                }
             }
             .padding(.horizontal, 4)
 

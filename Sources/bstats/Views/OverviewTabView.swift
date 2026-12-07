@@ -112,14 +112,16 @@ struct OverviewTabView: View {
                             if snapshot.isCharging || snapshot.isPluggedIn {
                                 // Lightning bolt whenever on AC (charging, on hold, or full)
                                 let glyph = "bolt.fill"
-                                // Dark outline for contrast (like Apple's native icon)
+                                // Knockout outline in the background color separates the
+                                // bolt from the battery fill (like Apple's native icon)
                                 Image(systemName: glyph)
-                                    .font(.system(size: 11, weight: .black))
+                                    .font(.system(size: 13, weight: .black))
                                     .foregroundColor(Color(nsColor: .windowBackgroundColor))
-                                // Glyph in battery color on top
+                                // Bolt in the theme's secondary color — the battery color
+                                // matched the fill behind it and disappeared
                                 Image(systemName: glyph)
-                                    .font(.system(size: 9, weight: .bold))
-                                    .foregroundColor(batteryColor(snapshot.batteryLevel))
+                                    .font(.system(size: 10, weight: .bold))
+                                    .foregroundColor(settings.effectiveSecondary)
                             }
                         }
                         Text("Battery")
@@ -232,9 +234,9 @@ struct OverviewTabView: View {
     /// secondary → tertiary → warning → danger to indicate severity.
     private func colorForUsage(_ pct: Double) -> Color {
         if pct > 90 { return settings.theme.danger }
-        if pct > 75 { return settings.theme.warning }
-        if pct > 55 { return settings.effectiveTertiary }
-        if pct > 35 { return settings.effectiveSecondary }
+        if pct > 80 { return settings.theme.warning }
+        if pct > 70 { return settings.effectiveTertiary }
+        if pct > 50 { return settings.effectiveSecondary }
         return settings.theme.accent
     }
 

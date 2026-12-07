@@ -22,6 +22,11 @@ struct CPUTabView: View {
             }
             .padding(.horizontal, 4)
 
+            if !snapshot.cpuTempHistory.isEmpty {
+                TemperatureGraph(title: "Temperature History", data: snapshot.cpuTempHistory)
+                    .padding(.horizontal, 4)
+            }
+
             Divider()
 
             // Per-core usage
@@ -84,7 +89,7 @@ struct CPUTabView: View {
             ForEach(clusters) { cluster in
                 VStack(alignment: .leading, spacing: 4) {
                     Text("\(cluster.clusterType)-Cluster \(cluster.clusterId) (\(cluster.cores.count) cores)")
-                        .font(.system(size: 11).bold())
+                        .font(.callout.bold())
                         .foregroundColor(cluster.clusterType == "P" ? settings.theme.accent : settings.effectiveSecondary)
 
                     let columns = Array(repeating: GridItem(.flexible(), spacing: 6), count: min(cluster.cores.count, 6))

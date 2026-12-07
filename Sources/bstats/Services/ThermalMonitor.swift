@@ -118,15 +118,38 @@ class ThermalMonitor {
 
     // MARK: - Temperature Keys
 
+    /// The key that answered last time for each key list (keyed by its first key),
+    /// so routine reads cost one SMC call instead of probing the whole list.
+    private var workingKey: [String: String] = [:]
+
     /// Try multiple keys in order, return first valid temperature reading
     private func readTemp(keys: [String]) -> Double {
+        let listID = keys.first ?? ""
+        if let key = workingKey[listID],
+           let result = readSMCKey(key),
+           let temp = parseFloat(result.bytes, dataType: result.dataType, dataSize: result.dataSize),
+           temp > 0 && temp < 150 {
+            return temp
+        }
         for key in keys {
             guard let result = readSMCKey(key),
                   let temp = parseFloat(result.bytes, dataType: result.dataType, dataSize: result.dataSize),
                   temp > 0 && temp < 150 else { continue }
+            workingKey[listID] = key
             return temp
         }
         return 0
+    }
+
+    /// Just the CPU and GPU temperatures — two SMC reads, cheap enough to run
+    /// every couple of seconds for the temperature graphs.
+    func readChipTemps() -> (cpu: Double, gpu: Double) {
+        (readCPUTemperature(), readGPUTemperature())
+    }
+
+    /// Current RPM of the first `count` fans — one SMC read each.
+    func readFanCurrentRPMs(count: Int) -> [Int?] {
+        (0..<count).map { readFanRPM(key: "F\($0)Ac") }
     }
 
     private func readCPUTemperature() -> Double {
