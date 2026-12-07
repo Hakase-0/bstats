@@ -19,7 +19,7 @@ class StatusBarController: NSObject, ObservableObject {
 
         super.init()
 
-        popover.contentSize = NSSize(width: 520, height: 580)
+        popover.contentSize = NSSize(width: settings.popoverWidth, height: settings.popoverHeight)
         popover.behavior = settings.closeOnClickOutside ? .transient : .applicationDefined
         popover.animates = true
 
@@ -27,7 +27,21 @@ class StatusBarController: NSObject, ObservableObject {
             .environmentObject(settings)
             .environmentObject(weather)
 
-        popover.contentViewController = NSHostingController(rootView: contentView)
+        let hosting = NSHostingController(rootView: contentView)
+        hosting.sizingOptions = []   // size is driven explicitly below
+        popover.contentViewController = hosting
+
+        // Edge-drag resizing: follow the pointer without the popover's resize animation
+        NotificationCenter.default.publisher(for: .popoverSizeChanged)
+            .compactMap { $0.object as? NSSize }
+            .sink { [weak self] size in
+                guard let self else { return }
+                let animates = self.popover.animates
+                self.popover.animates = false
+                self.popover.contentSize = size
+                self.popover.animates = animates
+            }
+            .store(in: &cancellables)
 
         if let button = statusItem.button {
             button.action = #selector(togglePopover(_:))

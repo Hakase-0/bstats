@@ -110,7 +110,9 @@ struct MainPopoverView: View {
                     }
 
                     // Heavy singleton-backed tabs — kept alive to prevent crashes
-                    FanControlView(fanHistories: aggregator.latestSnapshot.fanHistories)
+                    // Live data only while visible — it stays mounted (see above) and would
+                    // otherwise re-render every poll behind the current tab
+                    FanControlView(fanHistories: selectedTab == .fanControl ? aggregator.latestSnapshot.fanHistories : [])
                         .opacity(selectedTab == .fanControl ? 1 : 0)
                         .allowsHitTesting(selectedTab == .fanControl)
                         .frame(maxHeight: selectedTab == .fanControl ? .infinity : 0)
@@ -127,7 +129,8 @@ struct MainPopoverView: View {
         }
         .accentColor(settings.theme.accent)
         .preferredColorScheme(.dark)
-        .frame(width: 520, height: 580)
+        .frame(width: settings.popoverWidth, height: settings.popoverHeight)
+        .overlay(PopoverResizeHandles())
         .background(Color(nsColor: .windowBackgroundColor).opacity(0.92))
         .overlay(
             RoundedRectangle(cornerRadius: 10)
@@ -304,5 +307,88 @@ struct TabBarButton<Icon: View>: View {
                 }
             }
         }
+    }
+}
+
+// MARK: - Resize Handles
+
+extension Notification.Name {
+    static let popoverSizeChanged = Notification.Name("popoverSizeChanged")
+}
+
+/// Invisible strips on the left, right and bottom edges (plus the bottom corners)
+/// that resize the popover. The popover stays centered under its menu bar item,
+/// so a side edge moves half as far as the width changes; width changes by twice
+/// the drag to keep the edge under the pointer. Double-click resets the size.
+private struct PopoverResizeHandles: View {
+    @EnvironmentObject var settings: SettingsManager
+    @State private var start: (mouse: NSPoint, size: CGSize)?
+
+    private struct Edges: OptionSet {
+        let rawValue: Int
+        static let left = Edges(rawValue: 1)
+        static let right = Edges(rawValue: 2)
+        static let bottom = Edges(rawValue: 4)
+    }
+
+    private let thickness: CGFloat = 7
+    private let corner: CGFloat = 16
+
+    var body: some View {
+        ZStack {
+            HStack(spacing: 0) {
+                handle([.left], position: .leading).frame(width: thickness)
+                Spacer(minLength: 0)
+                handle([.right], position: .trailing).frame(width: thickness)
+            }
+            VStack(spacing: 0) {
+                Spacer(minLength: 0)
+                HStack(spacing: 0) {
+                    handle([.left, .bottom], position: .bottomLeading).frame(width: corner)
+                    handle([.bottom], position: .bottom)
+                    handle([.right, .bottom], position: .bottomTrailing).frame(width: corner)
+                }
+                .frame(height: thickness)
+            }
+        }
+    }
+
+    private func handle(_ edges: Edges, position: FrameResizePosition) -> some View {
+        Color.clear
+            .contentShape(Rectangle())
+            .pointerStyle(.frameResize(position: position))
+            .gesture(
+                DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                    .onChanged { _ in resize(edges) }
+                    .onEnded { _ in start = nil }
+            )
+            .onTapGesture(count: 2) { setSize(SettingsManager.defaultPopoverSize) }
+    }
+
+    private func resize(_ edges: Edges) {
+        // Screen coordinates — the window moves while resizing, so view-relative
+        // drag translations would feed back into themselves.
+        let mouse = NSEvent.mouseLocation
+        if start == nil {
+            start = (mouse, CGSize(width: settings.popoverWidth, height: settings.popoverHeight))
+        }
+        guard let s = start else { return }
+        var size = s.size
+        let dx = mouse.x - s.mouse.x, dy = mouse.y - s.mouse.y
+        if edges.contains(.right) { size.width = s.size.width + dx * 2 }
+        if edges.contains(.left) { size.width = s.size.width - dx * 2 }
+        if edges.contains(.bottom) { size.height = s.size.height - dy }
+        setSize(size)
+    }
+
+    private func setSize(_ size: CGSize) {
+        let screen = NSScreen.main?.visibleFrame.size ?? CGSize(width: 1600, height: 1000)
+        let minSize = SettingsManager.minPopoverSize
+        let w = min(max(size.width, minSize.width), screen.width - 20).rounded()
+        let h = min(max(size.height, minSize.height), screen.height - 20).rounded()
+        guard w != settings.popoverWidth || h != settings.popoverHeight else { return }
+        settings.popoverWidth = w
+        settings.popoverHeight = h
+        NotificationCenter.default.post(name: .popoverSizeChanged, object: NSSize(width: w, height: h))
     }
 }

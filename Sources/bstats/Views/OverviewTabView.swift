@@ -115,13 +115,15 @@ struct OverviewTabView: View {
                                 // Knockout outline in the background color separates the
                                 // bolt from the battery fill (like Apple's native icon)
                                 Image(systemName: glyph)
-                                    .font(.system(size: 13, weight: .black))
+                                    .font(.system(size: 15, weight: .black))
                                     .foregroundColor(Color(nsColor: .windowBackgroundColor))
+                                    .scaleEffect(x: 0.75, y: 1)
                                 // Bolt in the theme's secondary color — the battery color
                                 // matched the fill behind it and disappeared
                                 Image(systemName: glyph)
                                     .font(.system(size: 10, weight: .bold))
                                     .foregroundColor(settings.effectiveSecondary)
+                                    .scaleEffect(x: 0.75, y: 1)
                             }
                         }
                         Text("Battery")

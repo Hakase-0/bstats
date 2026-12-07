@@ -3,6 +3,7 @@ import SwiftUI
 struct GPUTabView: View {
     let snapshot: SystemSnapshot
     @EnvironmentObject var settings: SettingsManager
+    @AppStorage("showAllGPUProcesses") private var showAllProcesses = false
 
     var body: some View {
         VStack(spacing: 12) {
@@ -126,7 +127,7 @@ struct GPUTabView: View {
                     }
                     .padding(.horizontal, 4)
 
-                    ForEach(snapshot.topGPUProcesses) { proc in
+                    ForEach(snapshot.topGPUProcesses.shown(expanded: showAllProcesses)) { proc in
                         HStack(spacing: 6) {
                             ProcessIconView(processName: proc.name, size: 16)
 
@@ -151,7 +152,11 @@ struct GPUTabView: View {
                                 .frame(width: 60, alignment: .trailing)
                         }
                         .padding(.horizontal, 4)
+                        // Read-only rows: skip hit testing so scrolling over long lists stays cheap
+                        .allowsHitTesting(false)
                     }
+                    ShowAllButton(expanded: $showAllProcesses, total: snapshot.topGPUProcesses.count,
+                                  color: settings.theme.accent)
                 }
             }
             .padding(.horizontal, 4)

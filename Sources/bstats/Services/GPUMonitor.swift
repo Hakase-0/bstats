@@ -224,7 +224,7 @@ class GPUMonitor {
         return currentGPUTimes
     }
 
-    private func readGPUProcesses(limit: Int = 10) -> [GPUProcessInfo] {
+    private func readGPUProcesses(limit: Int = ProcessList.max) -> [GPUProcessInfo] {
         let currentGPUTimes = readGPUClientTimes()
         guard !currentGPUTimes.isEmpty else { return [] }
 

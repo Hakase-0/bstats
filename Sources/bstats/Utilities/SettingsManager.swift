@@ -198,6 +198,11 @@ class SettingsManager: ObservableObject {
     }
 
     @AppStorage("closeOnClickOutside") var closeOnClickOutside: Bool = true
+    /// Popover size, set by dragging its edges (double-click an edge to reset)
+    @AppStorage("popoverWidth") var popoverWidth: Double = SettingsManager.defaultPopoverSize.width
+    @AppStorage("popoverHeight") var popoverHeight: Double = SettingsManager.defaultPopoverSize.height
+    static let defaultPopoverSize = CGSize(width: 520, height: 580)
+    static let minPopoverSize = CGSize(width: 440, height: 400)
     @AppStorage("updateInterval") var updateInterval: TimeInterval = 1.0
     @AppStorage("launchAtLogin") var launchAtLogin: Bool = false
     @AppStorage("showMLXTab") var showMLXTab: Bool = true
@@ -445,7 +450,33 @@ class SettingsManager: ObservableObject {
         if !menuBarFontName.isEmpty, let font = NSFont(name: menuBarFontName, size: size) {
             return font
         }
+        // SF Mono isn't installed under a loadable name; it's the system monospaced font
+        if menuBarFontName == Self.sfMonoName {
+            return NSFont.monospacedSystemFont(ofSize: size, weight: .regular)
+        }
         return NSFont.monospacedDigitSystemFont(ofSize: size, weight: .regular)
+    }
+
+    static let sfMonoName = "SFMono-Regular"
+
+    /// Menu bar font choices: (PostScript name, display name). Empty = system default.
+    static let menuBarFontOptions: [(name: String, label: String)] = [
+        ("", "System Default"),
+        (sfMonoName, "SF Mono"),
+        ("Menlo", "Menlo"),
+        ("Monaco", "Monaco"),
+        ("Courier New", "Courier New"),
+        ("HelveticaNeue", "Helvetica Neue"),
+        ("AvenirNext-Regular", "Avenir Next"),
+        ("Futura-Medium", "Futura"),
+    ]
+
+    /// SwiftUI font for previewing a menu bar font choice in its own typeface.
+    static func previewFont(_ name: String, size: CGFloat) -> Font {
+        if name.isEmpty { return .system(size: size) }
+        if NSFont(name: name, size: size) != nil { return .custom(name, size: size) }
+        if name == sfMonoName { return .system(size: size, design: .monospaced) }
+        return .system(size: size)
     }
 
     /// Whether the status bar needs image-based rendering (custom color, font, or size)

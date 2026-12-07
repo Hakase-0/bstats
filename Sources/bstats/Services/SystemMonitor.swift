@@ -466,7 +466,7 @@ class SystemMonitor {
     /// One enumeration of all PIDs with one proc_pidinfo call each, producing both
     /// the top-CPU and top-memory lists. Previously this was two full passes, each
     /// calling proc_name (and allocating a 1 KB buffer) for every process.
-    func readTopProcesses(limit: Int = 10) -> (cpu: [ProcessCPUInfo], memory: [ProcessMemoryInfo]) {
+    func readTopProcesses(limit: Int = ProcessList.max) -> (cpu: [ProcessCPUInfo], memory: [ProcessMemoryInfo]) {
         let needed = Int(proc_listallpids(nil, 0))
         guard needed > 0 else { return ([], []) }
         let capacity = needed + 32

@@ -291,7 +291,7 @@ private struct AppPowerIcon: View {
 
     private static func icon(_ path: String) -> NSImage {
         if let c = cache[path] { return c }
-        let img = NSWorkspace.shared.icon(forFile: path)
+        let img = ProcessIconView.thumbnail(NSWorkspace.shared.icon(forFile: path))
         cache[path] = img
         return img
     }

@@ -3,6 +3,7 @@ import SwiftUI
 struct MemoryTabView: View {
     let snapshot: SystemSnapshot
     @EnvironmentObject var settings: SettingsManager
+    @AppStorage("showAllMemoryProcesses") private var showAllProcesses = false
 
     var body: some View {
         VStack(spacing: 12) {
@@ -68,12 +69,16 @@ struct MemoryTabView: View {
                     }
                     .padding(.horizontal, 4)
 
-                    ForEach(snapshot.topMemoryProcesses) { proc in
+                    ForEach(snapshot.topMemoryProcesses.shown(expanded: showAllProcesses)) { proc in
                         ProcessMemoryRow(
                             process: proc,
                             totalMemory: snapshot.memoryTotal
                         )
+                        // Read-only rows: skip hit testing so scrolling over long lists stays cheap
+                        .allowsHitTesting(false)
                     }
+                    ShowAllButton(expanded: $showAllProcesses, total: snapshot.topMemoryProcesses.count,
+                                  color: settings.theme.accent)
                 }
             }
             .padding(.horizontal, 4)

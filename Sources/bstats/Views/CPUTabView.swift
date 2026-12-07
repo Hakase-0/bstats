@@ -3,6 +3,7 @@ import SwiftUI
 struct CPUTabView: View {
     let snapshot: SystemSnapshot
     @EnvironmentObject var settings: SettingsManager
+    @AppStorage("showAllCPUProcesses") private var showAllProcesses = false
 
     var body: some View {
         VStack(spacing: 12) {
@@ -107,6 +108,7 @@ struct CPUTabView: View {
             }
         }
         .padding(.horizontal, 4)
+        .allowsHitTesting(false)  // read-only; keeps scroll hit tests cheap
     }
 
     private struct ClusterGroup: Identifiable {
@@ -164,7 +166,7 @@ struct CPUTabView: View {
                 }
                 .padding(.horizontal, 4)
 
-                ForEach(snapshot.topCPUProcesses) { proc in
+                ForEach(snapshot.topCPUProcesses.shown(expanded: showAllProcesses)) { proc in
                     HStack(spacing: 6) {
                         ProcessIconView(processName: proc.name, size: 16)
 
@@ -185,7 +187,11 @@ struct CPUTabView: View {
                             .frame(width: 66, alignment: .trailing)
                     }
                     .padding(.horizontal, 4)
+                    // Read-only rows: skip hit testing so scrolling over long lists stays cheap
+                    .allowsHitTesting(false)
                 }
+                ShowAllButton(expanded: $showAllProcesses, total: snapshot.topCPUProcesses.count,
+                              color: settings.theme.accent)
             }
         }
         .padding(.horizontal, 4)

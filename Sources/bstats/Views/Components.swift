@@ -210,9 +210,29 @@ struct ProcessIconView: View {
     static func icon(for name: String) -> NSImage {
         if let cached = iconCache[name] { return cached }
 
-        let icon = lookupIcon(for: name)
+        let icon = thumbnail(lookupIcon(for: name))
         iconCache[name] = icon
         return icon
+    }
+
+    /// A 16 pt (32 px) bitmap of an icon. App icons carry representations up to
+    /// 1024 px; drawing those at 16 pt meant resampling a large image for every
+    /// row on every refresh and scroll.
+    static func thumbnail(_ image: NSImage, points: CGFloat = 16) -> NSImage {
+        let px = Int(points * 2)
+        guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: px, pixelsHigh: px,
+                                         bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+                                         isPlanar: false, colorSpaceName: .deviceRGB,
+                                         bytesPerRow: 0, bitsPerPixel: 0) else { return image }
+        rep.size = NSSize(width: points, height: points)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        NSGraphicsContext.current?.imageInterpolation = .high
+        image.draw(in: NSRect(x: 0, y: 0, width: points, height: points))
+        NSGraphicsContext.restoreGraphicsState()
+        let out = NSImage(size: rep.size)
+        out.addRepresentation(rep)
+        return out
     }
 
     private static func lookupIcon(for name: String) -> NSImage {
@@ -413,6 +433,48 @@ struct TemperatureGraph: View {
             SparklineView(data: data, height: 50, color: settings.theme.warning, minSpan: 5) { v in
                 settings.formatTemp(v)
             }
+        }
+    }
+}
+
+// MARK: - Process List Expansion
+
+enum ProcessList {
+    /// Rows shown before "Show all"
+    static let collapsed = 10
+    /// Most rows the monitors collect for "Show all"
+    static let max = 100
+}
+
+extension Array {
+    /// The rows to display for a collapsible process list.
+    func shown(expanded: Bool) -> [Element] {
+        expanded ? self : Array(prefix(ProcessList.collapsed))
+    }
+}
+
+/// "Show all (N)" / "Show less" toggle under a process list; hidden when the
+/// list already fits.
+struct ShowAllButton: View {
+    @Binding var expanded: Bool
+    let total: Int
+    let color: Color
+
+    var body: some View {
+        if total > ProcessList.collapsed {
+            Button { expanded.toggle() } label: {
+                HStack(spacing: 4) {
+                    Text(expanded ? "Show less" : "Show all (\(total))")
+                    Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                        .font(.system(size: 10, weight: .semibold))
+                }
+                .font(.callout)
+                .foregroundColor(color)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 2)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
         }
     }
 }

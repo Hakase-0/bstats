@@ -347,13 +347,10 @@ struct SettingsView: View {
             VStack(spacing: 0) {
                 settingsSection("Behavior") {
                     settingsRow("Update Interval") {
-                        Picker("", selection: $settings.updateInterval) {
-                            Text("1 second").tag(1.0)
-                            Text("2 seconds").tag(2.0)
-                            Text("5 seconds").tag(5.0)
-                            Text("10 seconds").tag(10.0)
+                        ThemedDropdown(selection: $settings.updateInterval, options: [1.0, 2.0, 5.0, 10.0],
+                                       accent: settings.theme.accent) { v in
+                            Text(v == 1 ? "1 second" : "\(Int(v)) seconds")
                         }
-                        .labelsHidden()
 
                     }
 
@@ -409,30 +406,24 @@ struct SettingsView: View {
 
                 settingsSection("Color Theme") {
                     settingsRow("Theme") {
-                        Picker("", selection: $settings.themePreset) {
-                            ForEach(ThemePreset.allCases) { preset in
-                                HStack(spacing: 6) {
-                                    if preset == .rgb {
-                                        // Rainbow swatch
-                                        RoundedRectangle(cornerRadius: 4)
-                                            .fill(
-                                                AngularGradient(
-                                                    colors: [.red, .yellow, .green, .cyan, .blue, .purple, .red],
-                                                    center: .center
-                                                )
-                                            )
-                                            .frame(width: 8, height: 8)
-                                    } else {
-                                        Circle()
-                                            .fill(preset.theme.accent)
-                                            .frame(width: 8, height: 8)
-                                    }
-                                    Text(preset.displayName)
+                        ThemedDropdown(selection: $settings.themePreset, options: ThemePreset.allCases,
+                                       accent: settings.theme.accent) { preset in
+                            HStack(spacing: 6) {
+                                if preset == .rgb {
+                                    // Rainbow swatch
+                                    RoundedRectangle(cornerRadius: 4)
+                                        .fill(AngularGradient(
+                                            colors: [.red, .yellow, .green, .cyan, .blue, .purple, .red],
+                                            center: .center))
+                                        .frame(width: 8, height: 8)
+                                } else {
+                                    Circle()
+                                        .fill(preset.theme.accent)
+                                        .frame(width: 8, height: 8)
                                 }
-                                .tag(preset)
+                                Text(preset.displayName)
                             }
                         }
-                        .labelsHidden()
                         .onChange(of: settings.themePreset) { _, _ in
                             settings.updateRGBTimer()
                         }
@@ -529,73 +520,57 @@ struct SettingsView: View {
 
                 settingsSection("Menu Bar Appearance") {
                     settingsRow("Text Color") {
-                        Picker("", selection: $settings.menuBarTextColor) {
-                            ForEach(MenuBarTextColor.allCases, id: \.self) { color in
-                                HStack(spacing: 6) {
-                                    Circle()
-                                        .fill(Color(nsColor: color.nsColor))
-                                        .frame(width: 8, height: 8)
-                                    Text(color.displayName)
-                                }
-                                .tag(color)
+                        ThemedDropdown(selection: $settings.menuBarTextColor, options: MenuBarTextColor.allCases,
+                                       accent: settings.theme.accent) { color in
+                            HStack(spacing: 6) {
+                                Circle()
+                                    .fill(Color(nsColor: color.nsColor))
+                                    .frame(width: 8, height: 8)
+                                Text(color.displayName)
                             }
                         }
-                        .labelsHidden()
 
                     }
 
                     Divider()
 
                     settingsRow("Font") {
-                        Picker("", selection: $settings.menuBarFontName) {
-                            Text("System Default").tag("")
-                            Text("SF Mono").tag("SFMono-Regular")
-                            Text("Menlo").tag("Menlo")
-                            Text("Monaco").tag("Monaco")
-                            Text("Courier New").tag("Courier New")
-                            Text("Helvetica Neue").tag("HelveticaNeue")
-                            Text("Avenir Next").tag("AvenirNext-Regular")
-                            Text("Futura").tag("Futura-Medium")
+                        ThemedDropdown(selection: $settings.menuBarFontName,
+                                       options: SettingsManager.menuBarFontOptions.map(\.name),
+                                       accent: settings.theme.accent) { name in
+                            Text(SettingsManager.menuBarFontOptions.first { $0.name == name }?.label ?? name)
+                                .font(SettingsManager.previewFont(name, size: 13))
                         }
-                        .labelsHidden()
 
                     }
 
                     Divider()
 
                     settingsRow("Font Size") {
-                        Picker("", selection: $settings.menuBarFontSize) {
-                            Text("Default").tag(0.0)
-                            Text("9 pt").tag(9.0)
-                            Text("10 pt").tag(10.0)
-                            Text("11 pt").tag(11.0)
-                            Text("12 pt").tag(12.0)
-                            Text("13 pt").tag(13.0)
-                            Text("14 pt").tag(14.0)
+                        ThemedDropdown(selection: $settings.menuBarFontSize,
+                                       options: [0.0, 9, 10, 11, 12, 13, 14],
+                                       accent: settings.theme.accent) { size in
+                            Text(size == 0 ? "Default" : "\(Int(size)) pt")
                         }
-                        .labelsHidden()
 
                     }
 
                     Divider()
 
                     settingsRow("Graph Background") {
-                        Picker("", selection: $settings.graphBackground) {
-                            ForEach(GraphBackground.allCases, id: \.self) { bg in
-                                HStack(spacing: 6) {
-                                    RoundedRectangle(cornerRadius: 2)
-                                        .fill(bg.color)
-                                        .overlay(
-                                            RoundedRectangle(cornerRadius: 2)
-                                                .stroke(Color.secondary.opacity(0.3), lineWidth: 0.5)
-                                        )
-                                        .frame(width: 14, height: 10)
-                                    Text(bg.displayName)
-                                }
-                                .tag(bg)
+                        ThemedDropdown(selection: $settings.graphBackground, options: GraphBackground.allCases,
+                                       accent: settings.theme.accent) { bg in
+                            HStack(spacing: 6) {
+                                RoundedRectangle(cornerRadius: 2)
+                                    .fill(bg.color)
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 2)
+                                            .stroke(Color.secondary.opacity(0.3), lineWidth: 0.5)
+                                    )
+                                    .frame(width: 14, height: 10)
+                                Text(bg.displayName)
                             }
                         }
-                        .labelsHidden()
 
                     }
                 }
@@ -936,3 +911,75 @@ private struct TabAreaDropDelegate: DropDelegate {
         return true
     }
 }
+
+// MARK: - Dropdown
+
+/// Settings dropdown: a dark rounded button showing the current choice, opening a
+/// list where each choice is drawn by `label` — so swatches and font previews show.
+/// A standard Picker draws its items through NSMenu, which drops per-item fonts.
+struct ThemedDropdown<Value: Hashable, Label: View>: View {
+    @Binding var selection: Value
+    let options: [Value]
+    let accent: Color
+    @ViewBuilder let label: (Value) -> Label
+    @State private var open = false
+
+    var body: some View {
+        Button { open.toggle() } label: {
+            HStack(spacing: 6) {
+                label(selection)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundColor(.secondary)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(RoundedRectangle(cornerRadius: 5).fill(Color.secondary.opacity(0.12)))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .popover(isPresented: $open, arrowEdge: .bottom) {
+            VStack(alignment: .leading, spacing: 2) {
+                ForEach(options, id: \.self) { option in
+                    DropdownRow(isSelected: option == selection, accent: accent) {
+                        selection = option
+                        open = false
+                    } content: {
+                        label(option)
+                    }
+                }
+            }
+            .padding(6)
+            .frame(minWidth: 180)
+        }
+    }
+}
+
+private struct DropdownRow<Content: View>: View {
+    let isSelected: Bool
+    let accent: Color
+    let action: () -> Void
+    @ViewBuilder let content: () -> Content
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack {
+                content()
+                Spacer(minLength: 12)
+                if isSelected {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(accent)
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(RoundedRectangle(cornerRadius: 4).fill(hovering ? accent.opacity(0.15) : Color.clear))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+    }
+}
+
