@@ -94,7 +94,7 @@ struct OverviewTabView: View {
                         .foregroundColor(.secondary)
                     SparklineView(data: snapshot.networkDownHistory, height: 50,
                                   color: settings.theme.accent) { v in
-                        formatBytes(UInt64(v)) + "/s"
+                        formatBytes(v) + "/s"
                     }
                     EmptyView()
                 }

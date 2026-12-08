@@ -341,6 +341,13 @@ struct BluetoothIconView: View {
 
 // MARK: - Byte Formatting (global helper)
 
+/// Byte count from a measured Double (graph values). Clamps negatives, NaN/∞ and
+/// absurd values instead of trapping on the UInt64 conversion.
+func formatBytes(_ bytes: Double) -> String {
+    guard bytes.isFinite, bytes > 0 else { return formatBytes(UInt64(0)) }
+    return formatBytes(UInt64(min(bytes, 1e18)))
+}
+
 func formatBytes(_ bytes: UInt64) -> String {
     let tb = 1_099_511_627_776.0
     let gb = 1_073_741_824.0

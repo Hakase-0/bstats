@@ -10,8 +10,7 @@ struct NetworkInfo {
 }
 
 class NetworkMonitor {
-    private var previousBytesIn: UInt64 = 0
-    private var previousBytesOut: UInt64 = 0
+    private var previousCounters: [String: (bytesIn: UInt32, bytesOut: UInt32)] = [:]
     private var previousTimestamp: Date?
     private var previousProcessBytes: [String: (bytesIn: Double, bytesOut: Double)] = [:]
     private var previousProcessTimestamp: Date?
@@ -22,7 +21,7 @@ class NetworkMonitor {
     /// - Parameter includeProcesses: spawn `nettop` for per-app rates (expensive —
     ///   only when the Network tab is on screen). Otherwise returns the last cached list.
     func read(includeProcesses: Bool = false) -> NetworkInfo {
-        let (bytesIn, bytesOut, iface) = readNetworkBytes()
+        let (counters, iface) = readNetworkBytes()
         let now = Date()
 
         let elapsed = previousTimestamp.map { now.timeIntervalSince($0) } ?? 0
@@ -31,12 +30,21 @@ class NetworkMonitor {
         var upRate: Double = 0
 
         if elapsed > 0 {
-            downRate = Double(bytesIn.subtractingReportingOverflow(previousBytesIn).partialValue) / elapsed
-            upRate = Double(bytesOut.subtractingReportingOverflow(previousBytesOut).partialValue) / elapsed
+            // Delta per interface. The kernel counters are 32-bit and wrap at 4 GiB,
+            // and interfaces come and go (VPN tunnels, Wi‑Fi changes). Summing first
+            // and subtracting totals turned either event into a ~1.8e19 B/s spike.
+            var down: UInt64 = 0
+            var up: UInt64 = 0
+            for (name, cur) in counters {
+                guard let prev = previousCounters[name] else { continue }  // new interface: baseline only
+                down += UInt64(cur.bytesIn &- prev.bytesIn)    // wrapping subtraction handles counter wrap
+                up += UInt64(cur.bytesOut &- prev.bytesOut)
+            }
+            downRate = Double(down) / elapsed
+            upRate = Double(up) / elapsed
         }
 
-        previousBytesIn = bytesIn
-        previousBytesOut = bytesOut
+        previousCounters = counters
         previousTimestamp = now
 
         if includeProcesses {
@@ -192,15 +200,14 @@ class NetworkMonitor {
     }
 
     /// Read total bytes in/out from all active network interfaces using sysctl
-    private func readNetworkBytes() -> (bytesIn: UInt64, bytesOut: UInt64, interface: String) {
-        var totalIn: UInt64 = 0
-        var totalOut: UInt64 = 0
+    private func readNetworkBytes() -> (counters: [String: (bytesIn: UInt32, bytesOut: UInt32)], interface: String) {
+        var counters: [String: (bytesIn: UInt32, bytesOut: UInt32)] = [:]
         var activeInterface = "en0"
 
         // Use getifaddrs to read per-interface statistics
         var ifaddr: UnsafeMutablePointer<ifaddrs>?
         guard getifaddrs(&ifaddr) == 0, let firstAddr = ifaddr else {
-            return (0, 0, "")
+            return ([:], "")
         }
         defer { freeifaddrs(ifaddr) }
 
@@ -208,12 +215,13 @@ class NetworkMonitor {
         while true {
             let name = String(cString: ptr.pointee.ifa_name)
 
-            // Only count physical interfaces (en*, lo0 excluded)
-            if name.hasPrefix("en") || name.hasPrefix("utun") || name.hasPrefix("pdp_ip") {
+            // Only count physical interfaces (en*, lo0 excluded). Link-layer entries
+            // carry the if_data counters — one per interface.
+            if name.hasPrefix("en") || name.hasPrefix("utun") || name.hasPrefix("pdp_ip"),
+               let addr = ptr.pointee.ifa_addr, addr.pointee.sa_family == UInt8(AF_LINK) {
                 if let data = ptr.pointee.ifa_data {
                     let networkData = data.assumingMemoryBound(to: if_data.self)
-                    totalIn += UInt64(networkData.pointee.ifi_ibytes)
-                    totalOut += UInt64(networkData.pointee.ifi_obytes)
+                    counters[name] = (networkData.pointee.ifi_ibytes, networkData.pointee.ifi_obytes)
 
                     // Track the busiest interface as "active"
                     if networkData.pointee.ifi_ibytes > 0 && name.hasPrefix("en") {
@@ -226,6 +234,6 @@ class NetworkMonitor {
             ptr = next
         }
 
-        return (totalIn, totalOut, activeInterface)
+        return (counters, activeInterface)
     }
 }
