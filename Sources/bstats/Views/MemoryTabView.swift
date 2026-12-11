@@ -5,106 +5,123 @@ struct MemoryTabView: View {
     @EnvironmentObject var settings: SettingsManager
     @AppStorage("showAllMemoryProcesses") private var showAllProcesses = false
 
+    private enum Element: String, TabElement {
+        case usage, pressure, swap, processes
+
+        static let orderKey = "memoryTabOrder"
+
+        func isDivided(from previous: Element?) -> Bool {
+            !(self == .usage && previous == nil)  // the bar belongs with the header
+        }
+    }
+
     var body: some View {
         VStack(spacing: 12) {
-            // Memory overview
-            memoryOverview
+            memoryHeader
 
-            Divider()
-
-            // Memory pressure sparkline
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Memory Pressure")
-                    .font(.callout.bold())
-                    .foregroundColor(.secondary)
-
-                SparklineView(data: snapshot.memoryHistory, height: 50, color: settings.effectiveTertiary, minSpan: 5, upperLimit: 100) { v in
-                    v.graphAxisPercent
+            RearrangeableStack(Element.self, isShown: { $0 != .swap || snapshot.swapUsed > 0 }) { element in
+                switch element {
+                case .usage: memoryUsage
+                case .pressure: pressure
+                case .swap: swap
+                case .processes: processes
                 }
             }
-            .padding(.horizontal, 4)
-
-            Divider()
-
-            // Swap
-            if snapshot.swapUsed > 0 {
-                HStack {
-                    Image(systemName: "arrow.triangle.swap")
-                        .frame(width: 20)
-                        .foregroundColor(settings.theme.warning)
-                    Text("Swap Used")
-                        .font(.callout)
-                    Spacer()
-                    Text(formatBytes(snapshot.swapUsed))
-                        .font(.callout.monospacedDigit().bold())
-                }
-                .padding(.horizontal, 4)
-
-                Divider()
-            }
-
-            // Top processes by memory
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Top Processes by Memory")
-                    .font(.callout.bold())
-                    .foregroundColor(.secondary)
-
-                if snapshot.topMemoryProcesses.isEmpty {
-                    Text("No process data available")
-                        .font(.callout)
-                        .foregroundColor(.secondary)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 8)
-                } else {
-                    // Header row
-                    HStack {
-                        Text("Process")
-                            .font(.callout.bold())
-                            .foregroundColor(.secondary)
-                        Spacer()
-                        Text("Memory")
-                            .font(.callout.bold())
-                            .foregroundColor(.secondary)
-                            .frame(width: 70, alignment: .trailing)
-                    }
-                    .padding(.horizontal, 4)
-
-                    ProcessRows(items: snapshot.topMemoryProcesses.shown(expanded: showAllProcesses)) { proc in
-                        ProcessRow(name: proc.name, columns: [.init(text: formatBytes(proc.memory), width: 70)])
-                    }
-                    ShowAllButton(expanded: $showAllProcesses, total: snapshot.topMemoryProcesses.count,
-                                  color: settings.theme.accent)
-                }
-            }
-            .padding(.horizontal, 4)
 
             Spacer()
         }
         .padding(12)
     }
 
+    // MARK: - Elements
+
+    private var pressure: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Memory Pressure")
+                .font(.callout.bold())
+                .foregroundColor(.secondary)
+
+            SparklineView(data: snapshot.memoryHistory, height: 50, color: settings.effectiveTertiary, minSpan: 5, upperLimit: 100) { v in
+                v.graphAxisPercent
+            }
+        }
+        .padding(.horizontal, 4)
+    }
+
+    private var swap: some View {
+        HStack {
+            Image(systemName: "arrow.triangle.swap")
+                .frame(width: 20)
+                .foregroundColor(settings.theme.warning)
+            Text("Swap Used")
+                .font(.callout)
+            Spacer()
+            Text(formatBytes(snapshot.swapUsed))
+                .font(.callout.monospacedDigit().bold())
+        }
+        .padding(.horizontal, 4)
+    }
+
+    private var processes: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Top Processes by Memory")
+                .font(.callout.bold())
+                .foregroundColor(.secondary)
+
+            if snapshot.topMemoryProcesses.isEmpty {
+                Text("No process data available")
+                    .font(.callout)
+                    .foregroundColor(.secondary)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8)
+            } else {
+                // Header row
+                HStack {
+                    Text("Process")
+                        .font(.callout.bold())
+                        .foregroundColor(.secondary)
+                    Spacer()
+                    Text("Memory")
+                        .font(.callout.bold())
+                        .foregroundColor(.secondary)
+                        .frame(width: 70, alignment: .trailing)
+                }
+                .padding(.horizontal, 4)
+
+                ProcessRows(items: snapshot.topMemoryProcesses.shown(expanded: showAllProcesses)) { proc in
+                    ProcessRow(name: proc.name, columns: [.init(text: formatBytes(proc.memory), width: 70)])
+                }
+                ShowAllButton(expanded: $showAllProcesses, total: snapshot.topMemoryProcesses.count,
+                              color: settings.theme.accent)
+            }
+        }
+        .padding(.horizontal, 4)
+    }
+
     // MARK: - Memory Overview
 
-    private var memoryOverview: some View {
-        VStack(spacing: 8) {
-            HStack {
-                Image(systemName: "memorychip")
-                    .font(.title2)
+    private var memoryHeader: some View {
+        HStack {
+            Image(systemName: "memorychip")
+                .font(.title2)
+                .foregroundColor(settings.usageColor(snapshot.memoryPressure))
+            VStack(alignment: .leading) {
+                Text("Physical Memory")
+                    .font(.callout.bold())
+                Text(String(format: "%.0f GB Total", Double(snapshot.memoryTotal) / 1_073_741_824))
+                    .font(.callout)
                     .foregroundColor(.secondary)
-                VStack(alignment: .leading) {
-                    Text("Physical Memory")
-                        .font(.callout.bold())
-                    Text(String(format: "%.0f GB Total", Double(snapshot.memoryTotal) / 1_073_741_824))
-                        .font(.callout)
-                        .foregroundColor(.secondary)
-                }
-                Spacer()
-                Text(String(format: "%.1f%% pressure", snapshot.memoryPressure))
-                    .font(.callout.monospacedDigit())
-                    .foregroundColor(pressureColor(snapshot.memoryPressure))
             }
-            .padding(.horizontal, 4)
+            Spacer()
+            Text(String(format: "%.1f%% pressure", snapshot.memoryPressure))
+                .font(.callout.monospacedDigit())
+                .foregroundColor(pressureColor(snapshot.memoryPressure))
+        }
+        .padding(.horizontal, 4)
+    }
 
+    private var memoryUsage: some View {
+        VStack(spacing: 8) {
             // Stacked usage bar
             memoryBar
                 .padding(.horizontal, 4)

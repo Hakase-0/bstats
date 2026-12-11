@@ -12,6 +12,18 @@ struct BluetoothTabView: View {
         snapshot.bluetoothDevices.filter { !$0.isConnected }
     }
 
+    private enum Element: String, TabElement {
+        case connected, paired  // paired but not connected
+
+        static let orderKey = "bluetoothTabOrder"
+
+        func isDivided(from previous: Element?) -> Bool { previous != nil }
+    }
+
+    private func devices(in element: Element) -> [BluetoothDeviceInfo] {
+        element == .connected ? connectedDevices : pairedDevices
+    }
+
     var body: some View {
         VStack(spacing: 12) {
             // Header
@@ -35,32 +47,13 @@ struct BluetoothTabView: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 20)
             } else {
-                // Connected devices
-                if !connectedDevices.isEmpty {
+                RearrangeableStack(Element.self, isShown: { !devices(in: $0).isEmpty }) { element in
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("Connected")
+                        Text(element == .connected ? "Connected" : "Paired")
                             .font(.callout.bold())
                             .foregroundColor(.secondary)
 
-                        ForEach(connectedDevices) { device in
-                            deviceRow(device)
-                        }
-                    }
-                    .padding(.horizontal, 4)
-                }
-
-                if !connectedDevices.isEmpty && !pairedDevices.isEmpty {
-                    Divider()
-                }
-
-                // Paired but not connected
-                if !pairedDevices.isEmpty {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Paired")
-                            .font(.callout.bold())
-                            .foregroundColor(.secondary)
-
-                        ForEach(pairedDevices) { device in
+                        ForEach(devices(in: element)) { device in
                             deviceRow(device)
                         }
                     }

@@ -17,25 +17,34 @@ struct PowerTabView: View {
     let snapshot: SystemSnapshot
     @EnvironmentObject var settings: SettingsManager
 
+    private enum Element: String, TabElement {
+        case history, breakdown, apps
+
+        static let orderKey = "powerTabOrder"
+
+        func isDivided(from previous: Element?) -> Bool {
+            !(self == .history && previous == nil)  // the graph belongs with the header
+        }
+    }
+
     var body: some View {
         VStack(spacing: 12) {
             header
                 .padding(.horizontal, 4)
 
-            if snapshot.systemPower > 0 {
-                SparklineView(data: snapshot.powerHistory, height: 50, color: settings.theme.accent, minSpan: 10) { v in
-                    Self.watts(v)
+            RearrangeableStack(Element.self, isShown: { $0 == .apps || snapshot.systemPower > 0 }) { element in
+                Group {
+                    switch element {
+                    case .history:
+                        SparklineView(data: snapshot.powerHistory, height: 50, color: settings.theme.accent, minSpan: 10) { v in
+                            Self.watts(v)
+                        }
+                    case .breakdown: breakdown
+                    case .apps: appList
+                    }
                 }
                 .padding(.horizontal, 4)
-
-                Divider()
-                breakdown
-                    .padding(.horizontal, 4)
             }
-
-            Divider()
-            appList
-                .padding(.horizontal, 4)
 
             footnote
                 .padding(.horizontal, 4)
@@ -66,7 +75,7 @@ struct PowerTabView: View {
                         .foregroundColor(settings.theme.accent)
                     if let stats = historyStats {
                         Text("avg \(Self.watts(stats.avg)) · peak \(Self.watts(stats.peak))")
-                            .font(.system(size: 10).monospacedDigit())
+                            .font(.callout.monospacedDigit())
                             .foregroundColor(.secondary)
                     }
                 }
@@ -161,7 +170,7 @@ struct PowerTabView: View {
             .clipShape(RoundedRectangle(cornerRadius: 3))
 
             // Legend
-            HStack(spacing: 12) {
+            FlowLayout(spacing: 12, rowSpacing: 4) {
                 ForEach(parts) { p in
                     HStack(spacing: 4) {
                         Circle().fill(p.color).frame(width: 7, height: 7)
@@ -170,7 +179,7 @@ struct PowerTabView: View {
                         Text(Self.watts(p.watts))
                             .monospacedDigit()
                     }
-                    .font(.system(size: 11))
+                    .font(.callout)
                     .lineLimit(1)
                 }
             }
@@ -260,7 +269,7 @@ struct PowerTabView: View {
             Text("System total and CPU power are measured by the SMC. App CPU power is measured per process (system daemons aren't readable without root); GPU power is split by each app's share of GPU time. Display, memory, storage and system services aren't attributed to apps.")
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .font(.system(size: 10))
+        .font(.system(size: 11))
         .foregroundColor(.secondary)
     }
 

@@ -18,13 +18,35 @@ struct FanControlView: View {
     @State private var newPresetName: String = ""
     @State private var showPresetList: Bool = false
 
+    private enum Element: String, TabElement {
+        case controls, history, status
+
+        static let orderKey = "fansTabOrder"
+
+        func isDivided(from previous: Element?) -> Bool {
+            previous == .controls || (self == .controls && previous != nil)
+        }
+    }
+
+    /// Any fan spinning. Before the controller's first reading, goes by the last poll.
+    private var fansRunning: Bool {
+        fanController.currentRPM.isEmpty
+            ? fanHistories.contains { ($0.last ?? 0) > 0 }
+            : fanController.currentRPM.values.contains { $0 > 0 }
+    }
+
+    /// Speed of the fan running closest to its maximum, as a fraction of it.
+    private var fastestFan: Double {
+        fanController.currentRPM.map { Double($0.value) / Double(max(fanController.fanMaxRPM[$0.key] ?? 6000, 1)) }.max() ?? 0
+    }
+
     var body: some View {
         VStack(spacing: 16) {
             // Header
             HStack {
-                Image(systemName: "fan")
+                Image(systemName: fansRunning ? "fan.fill" : "fan")
                     .font(.title2)
-                    .foregroundColor(.secondary)
+                    .foregroundColor(fansRunning ? settings.fanColor(fastestFan) : .secondary)
                 VStack(alignment: .leading) {
                     Text("Fan Control")
                         .font(.callout.bold())
@@ -45,34 +67,13 @@ struct FanControlView: View {
                     enableFanControlBar
                 }
 
-                // Mode picker
-                modePicker
-
-                // Mode-specific content — uses local selectedMode to avoid
-                // SwiftUI rebuild races with @Published property updates.
-                // Wrapped in VStack (not Group) so SwiftUI treats it as a single
-                // stable container, preventing crashes during animated transitions.
-                VStack(spacing: 10) {
-                    switch selectedMode {
-                    case .auto:
-                        autoModeView
-                    case .manual:
-                        manualModeView
-                    case .custom:
-                        customCurveView
+                RearrangeableStack(Element.self, isShown: isShown) { element in
+                    switch element {
+                    case .controls: controls
+                    case .history: fanHistoryView
+                    case .status: fanStatusView
                     }
                 }
-                .animation(nil, value: selectedMode)
-
-                Divider()
-
-                // RPM over time
-                if fanHistories.contains(where: { !$0.isEmpty }) {
-                    fanHistoryView
-                }
-
-                // Live fan status
-                fanStatusView
             }
         }
         .padding(12)
@@ -85,6 +86,33 @@ struct FanControlView: View {
                     NSApp.keyWindow?.makeFirstResponder(nil)
                 }
         )
+    }
+
+    private func isShown(_ element: Element) -> Bool {
+        element != .history || fanHistories.contains { !$0.isEmpty }
+    }
+
+    private var controls: some View {
+        VStack(spacing: 16) {
+            // Mode picker
+            modePicker
+
+            // Mode-specific content — uses local selectedMode to avoid
+            // SwiftUI rebuild races with @Published property updates.
+            // Wrapped in VStack (not Group) so SwiftUI treats it as a single
+            // stable container, preventing crashes during animated transitions.
+            VStack(spacing: 10) {
+                switch selectedMode {
+                case .auto:
+                    autoModeView
+                case .manual:
+                    manualModeView
+                case .custom:
+                    customCurveView
+                }
+            }
+            .animation(nil, value: selectedMode)
+        }
     }
 
     // MARK: - Enable Fan Control
@@ -559,7 +587,7 @@ struct FanControlView: View {
                     HStack(spacing: 8) {
                         Image(systemName: actual > 0 ? "fan.fill" : "fan")
                             .font(.callout)
-                            .foregroundColor(actual > 0 ? settings.theme.accent : .secondary)
+                            .foregroundColor(actual > 0 ? settings.fanColor(pct) : .secondary)
 
                         VStack(alignment: .leading, spacing: 2) {
                             HStack {
@@ -577,7 +605,7 @@ struct FanControlView: View {
                                     RoundedRectangle(cornerRadius: 2)
                                         .fill(Color.secondary.opacity(0.12))
                                     RoundedRectangle(cornerRadius: 2)
-                                        .fill(rpmColor(pct))
+                                        .fill(settings.fanColor(pct))
                                         .frame(width: geo.size.width * min(pct, 1.0))
                                 }
                             }
@@ -603,12 +631,6 @@ struct FanControlView: View {
                 } // if i < fanCount
             } // ForEach
         }
-    }
-
-    private func rpmColor(_ pct: Double) -> Color {
-        if pct < 0.5 { return settings.theme.accent }
-        if pct < 0.8 { return settings.effectiveSecondary }
-        return settings.theme.danger
     }
 }
 

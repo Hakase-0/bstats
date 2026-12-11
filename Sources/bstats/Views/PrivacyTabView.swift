@@ -117,26 +117,44 @@ struct PrivacyTabView: View {
 
     // MARK: - Overview
 
+    private enum Element: String, TabElement {
+        case sensors, network, diskAccess
+
+        static let orderKey = "privacyTabOrder"
+
+        func isDivided(from previous: Element?) -> Bool { previous != nil }
+    }
+
     private var overviewContent: some View {
-        VStack(spacing: 10) {
-            // Camera & Mic status
-            HStack(spacing: 12) {
-                statusCard(
-                    icon: "video.fill",
-                    title: "Camera",
-                    active: snapshot.cameraActive,
-                    activeColor: .red
-                )
-                statusCard(
-                    icon: "mic.fill",
-                    title: "Microphone",
-                    active: snapshot.microphoneActive,
-                    activeColor: .orange
-                )
+        RearrangeableStack(Element.self, isShown: { $0 != .diskAccess || !snapshot.hasFDA }) { element in
+            switch element {
+            case .sensors: sensors
+            case .network: networkSummary
+            case .diskAccess: fdaPrompt
             }
+        }
+    }
 
-            Divider()
+    /// Camera and microphone status.
+    private var sensors: some View {
+        HStack(spacing: 12) {
+            statusCard(
+                icon: "video.fill",
+                title: "Camera",
+                active: snapshot.cameraActive,
+                activeColor: .red
+            )
+            statusCard(
+                icon: "mic.fill",
+                title: "Microphone",
+                active: snapshot.microphoneActive,
+                activeColor: .orange
+            )
+        }
+    }
 
+    private var networkSummary: some View {
+        VStack(spacing: 10) {
             // Network summary
             HStack {
                 Image(systemName: "network")
@@ -159,11 +177,6 @@ struct PrivacyTabView: View {
             // Top network apps
             ForEach(Array(snapshot.networkConnections.prefix(5))) { app in
                 networkAppRow(app)
-            }
-
-            if !snapshot.hasFDA {
-                Divider()
-                fdaPrompt
             }
         }
     }

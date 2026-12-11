@@ -12,6 +12,22 @@ struct WeatherTabView: View {
         return w.daily.filter { $0.date >= startOfToday }
     }
 
+    private enum Element: String, TabElement {
+        case details, hourly, daily
+
+        static let orderKey = "weatherTabOrder"
+
+        func isDivided(from previous: Element?) -> Bool { true }
+    }
+
+    private func isShown(_ element: Element) -> Bool {
+        switch element {
+        case .details: return true
+        case .hourly: return settings.showHourlyForecast && !w.hourly.isEmpty
+        case .daily: return settings.showDailyForecast && !w.daily.isEmpty
+        }
+    }
+
     var body: some View {
         VStack(spacing: 12) {
             if !w.isAvailable {
@@ -29,22 +45,12 @@ struct WeatherTabView: View {
                 // Current conditions header
                 currentConditions
 
-                Divider()
-
-                // Detail grid
-                detailGrid
-
-                Divider()
-
-                // Hourly forecast
-                if settings.showHourlyForecast, !w.hourly.isEmpty {
-                    hourlyForecast
-                    Divider()
-                }
-
-                // 7-day forecast
-                if settings.showDailyForecast, !w.daily.isEmpty {
-                    dailyForecast
+                RearrangeableStack(Element.self, isShown: isShown) { element in
+                    switch element {
+                    case .details: detailGrid
+                    case .hourly: hourlyForecast
+                    case .daily: dailyForecast
+                    }
                 }
             }
 

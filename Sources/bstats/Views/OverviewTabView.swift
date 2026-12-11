@@ -5,229 +5,229 @@ struct OverviewTabView: View {
     @EnvironmentObject var settings: SettingsManager
     @EnvironmentObject var weather: WeatherService
 
+    private enum Element: String, TabElement {
+        case weather
+        case cpuGraph, cpuBar
+        case gpuGraph, gpuBar
+        case memoryGraph, memoryBar
+        case disk, networkGraph, battery, fans, thermalPressure, mlx
+
+        static let orderKey = "overviewOrder"
+
+        func isDivided(from previous: Element?) -> Bool {
+            previous == .weather || (self == .weather && previous != nil)
+        }
+    }
+
     var body: some View {
-        VStack(spacing: 12) {
-            // Weather
-            if settings.showWeather, weather.weather.isAvailable {
-                weatherRow
-                Divider()
-            }
+        RearrangeableStack(Element.self, isShown: isShown, content: content)
+            .padding(12)
+    }
 
-            // CPU history graph
-            if settings.showCPUGraph {
-                graphSection(title: "CPU History", data: snapshot.cpuHistory) { v in
-                    v.graphAxisPercent
-                }
-            }
+    // MARK: - Elements
 
-            // CPU bar
-            if settings.showCPUBar {
-                MetricRow(
-                    icon: "cpu",
-                    label: "CPU",
-                    value: String(format: "%.0f%%", snapshot.cpuUsage),
-                    detail: settings.formatTemp(snapshot.cpuTemperature),
-                    progress: snapshot.cpuUsage / 100.0,
-                    tint: colorForUsage(snapshot.cpuUsage)
-                )
-            }
+    private func isShown(_ element: Element) -> Bool {
+        switch element {
+        case .weather: return settings.showWeather && weather.weather.isAvailable
+        case .cpuGraph: return settings.showCPUGraph
+        case .cpuBar: return settings.showCPUBar
+        case .gpuGraph: return settings.showGPUGraph
+        case .gpuBar: return settings.showGPUBar
+        case .memoryGraph: return settings.showMemoryGraph
+        case .memoryBar: return settings.showMemoryBar
+        case .disk: return settings.showDiskBar
+        case .networkGraph: return settings.showNetworkGraph
+        case .battery: return settings.showBatteryBar && snapshot.batteryLevel > 0
+        case .fans: return settings.showFans && !snapshot.fanSpeeds.isEmpty
+        case .thermalPressure: return settings.showThermalPressure && snapshot.thermalPressure != .nominal
+        case .mlx: return settings.showMLXIndicator && snapshot.mlxActive
+        }
+    }
 
-            // GPU history graph
-            if settings.showGPUGraph {
-                graphSection(title: "GPU History", data: snapshot.gpuHistory) { v in
-                    v.graphAxisPercent
-                }
+    @ViewBuilder
+    private func content(_ element: Element) -> some View {
+        switch element {
+        case .weather:
+            weatherRow
+        case .cpuGraph:
+            graphSection(title: "CPU History", data: snapshot.cpuHistory) { v in
+                v.graphAxisPercent
             }
-
-            // GPU bar
-            if settings.showGPUBar {
-                MetricRow(
-                    icon: "rectangle.3.group",
-                    label: "GPU",
-                    value: String(format: "%.0f%%", snapshot.gpuUsage),
-                    detail: settings.formatTemp(snapshot.gpuTemperature),
-                    progress: snapshot.gpuUsage / 100.0,
-                    tint: colorForUsage(snapshot.gpuUsage)
-                )
+        case .cpuBar:
+            MetricRow(
+                icon: "cpu",
+                label: "CPU",
+                value: String(format: "%.0f%%", snapshot.cpuUsage),
+                detail: settings.formatTemp(snapshot.cpuTemperature),
+                progress: snapshot.cpuUsage / 100.0,
+                tint: settings.usageColor(snapshot.cpuUsage)
+            )
+        case .gpuGraph:
+            graphSection(title: "GPU History", data: snapshot.gpuHistory) { v in
+                v.graphAxisPercent
             }
-
-            // Memory history graph
-            if settings.showMemoryGraph {
-                graphSection(title: "Memory History", data: snapshot.memoryHistory) { v in
-                    v.graphAxisPercent
-                }
+        case .gpuBar:
+            MetricRow(
+                icon: "rectangle.3.group",
+                label: "GPU",
+                value: String(format: "%.0f%%", snapshot.gpuUsage),
+                detail: settings.formatTemp(snapshot.gpuTemperature),
+                progress: snapshot.gpuUsage / 100.0,
+                tint: settings.usageColor(snapshot.gpuUsage)
+            )
+        case .memoryGraph:
+            graphSection(title: "Memory History", data: snapshot.memoryHistory) { v in
+                v.graphAxisPercent
             }
-
-            // Memory bar
-            if settings.showMemoryBar {
-                let memPct = snapshot.memoryTotal > 0
-                    ? Double(snapshot.memoryUsed) / Double(snapshot.memoryTotal) * 100 : 0
-                MetricRow(
-                    icon: "memorychip",
-                    label: "Memory",
-                    value: String(format: "%.1f GB", Double(snapshot.memoryUsed) / 1_073_741_824),
-                    detail: String(format: "/ %.0f GB", Double(snapshot.memoryTotal) / 1_073_741_824),
-                    progress: memPct / 100.0,
-                    tint: colorForUsage(memPct)
-                )
-            }
-
-            // Disk bar
-            if settings.showDiskBar {
-                let diskPct = snapshot.diskTotal > 0
-                    ? Double(snapshot.diskUsed) / Double(snapshot.diskTotal) * 100 : 0
-                MetricRow(
-                    icon: "internaldrive",
-                    label: "Disk",
-                    value: formatBytes(snapshot.diskUsed),
-                    detail: "/ \(formatBytes(snapshot.diskTotal))",
-                    progress: diskPct / 100.0,
-                    tint: colorForUsage(diskPct)
-                )
-            }
-
-            // Network history graph
-            if settings.showNetworkGraph {
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 4) {
-                        Text("Network")
-                            .font(.callout.bold())
-                        Spacer()
-                        if let network = snapshot.activeNetwork {
-                            Image(systemName: network.icon)
-                                .font(.system(size: 10))
-                            Text(network.name)
-                                .font(.callout)
-                                .lineLimit(1)
-                        } else {
-                            Text("Not connected")
-                                .font(.callout)
-                        }
-                    }
-                    .foregroundColor(.secondary)
-                    SparklineView(data: snapshot.networkDownHistory, height: 50,
-                                  color: settings.theme.accent) { v in
-                        formatBytes(v) + "/s"
-                    }
-                    EmptyView()
-                }
-                .padding(.horizontal, 4)
-            }
-
-            // Battery bar
-            if settings.showBatteryBar, snapshot.batteryLevel > 0 {
-                VStack(spacing: 4) {
-                    HStack(spacing: 6) {
-                        ZStack {
-                            Image(systemName: batteryIcon)
-                                .frame(width: 20)
-                                .foregroundColor(batteryColor(snapshot.batteryLevel))
-                            if snapshot.isCharging || snapshot.isPluggedIn {
-                                // Lightning bolt whenever on AC (charging, on hold, or full)
-                                let glyph = "bolt.fill"
-                                // Knockout outline in the background color separates the
-                                // bolt from the battery fill (like Apple's native icon)
-                                Image(systemName: glyph)
-                                    .font(.system(size: 15, weight: .black))
-                                    .foregroundColor(Color(nsColor: .windowBackgroundColor))
-                                    .scaleEffect(x: 0.75, y: 1)
-                                // Bolt in the theme's secondary color — the battery color
-                                // matched the fill behind it and disappeared
-                                Image(systemName: glyph)
-                                    .font(.system(size: 10, weight: .bold))
-                                    .foregroundColor(settings.effectiveSecondary)
-                                    .scaleEffect(x: 0.75, y: 1)
-                            }
-                        }
-                        Text("Battery")
+        case .memoryBar:
+            let memPct = snapshot.memoryTotal > 0
+                ? Double(snapshot.memoryUsed) / Double(snapshot.memoryTotal) * 100 : 0
+            MetricRow(
+                icon: "memorychip",
+                label: "Memory",
+                value: String(format: "%.1f GB", Double(snapshot.memoryUsed) / 1_073_741_824),
+                detail: String(format: "/ %.0f GB", Double(snapshot.memoryTotal) / 1_073_741_824),
+                progress: memPct / 100.0,
+                tint: settings.usageColor(memPct)
+            )
+        case .disk:
+            let diskPct = snapshot.diskTotal > 0
+                ? Double(snapshot.diskUsed) / Double(snapshot.diskTotal) * 100 : 0
+            MetricRow(
+                icon: "internaldrive",
+                label: "Disk",
+                value: formatBytes(snapshot.diskUsed),
+                detail: "/ \(formatBytes(snapshot.diskTotal))",
+                progress: diskPct / 100.0,
+                tint: settings.usageColor(diskPct)
+            )
+        case .networkGraph:
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 4) {
+                    Text("Network")
+                        .font(.callout.bold())
+                    Spacer()
+                    if let network = snapshot.activeNetwork {
+                        Image(systemName: network.icon)
+                            .font(.system(size: 10))
+                        Text(network.name)
                             .font(.callout)
-                        Spacer()
-                        HStack(spacing: 8) {
-                            Text(String(format: "%.0f%%", snapshot.batteryLevel))
-                                .font(.callout.monospacedDigit().bold())
-                            if snapshot.isChargeOnHold {
-                                HStack(spacing: 3) {
-                                    Image(systemName: "pause.circle.fill")
-                                    Text("On hold")
-                                }
-                                .font(.callout)
+                            .lineLimit(1)
+                    } else {
+                        Text("Not connected")
+                            .font(.callout)
+                    }
+                }
+                .foregroundColor(.secondary)
+                SparklineView(data: snapshot.networkDownHistory, height: 50,
+                              color: settings.theme.accent) { v in
+                    formatBytes(v) + "/s"
+                }
+            }
+            .padding(.horizontal, 4)
+        case .battery:
+            VStack(spacing: 4) {
+                HStack(spacing: 6) {
+                    ZStack {
+                        Image(systemName: batteryIcon)
+                            .frame(width: 20)
+                            .foregroundColor(batteryColor(snapshot.batteryLevel))
+                        if snapshot.isCharging || snapshot.isPluggedIn {
+                            // Lightning bolt whenever on AC (charging, on hold, or full)
+                            let glyph = "bolt.fill"
+                            // Knockout outline in the background color separates the
+                            // bolt from the battery fill (like Apple's native icon)
+                            Image(systemName: glyph)
+                                .font(.system(size: 15, weight: .black))
+                                .foregroundColor(Color(nsColor: .windowBackgroundColor))
+                                .scaleEffect(x: 0.75, y: 1)
+                            // Bolt in the theme's secondary color — the battery color
+                            // matched the fill behind it and disappeared
+                            Image(systemName: glyph)
+                                .font(.system(size: 10, weight: .bold))
                                 .foregroundColor(settings.effectiveSecondary)
-                                .help("Plugged in, but macOS is holding the charge (charge limit or Optimized Battery Charging)")
-                            } else {
-                                Text(batteryDetail)
-                                    .font(.callout.monospacedDigit())
-                                    .foregroundColor(.secondary)
-                            }
+                                .scaleEffect(x: 0.75, y: 1)
                         }
                     }
-                    UsageBar(percent: snapshot.batteryLevel, color: batteryColor(snapshot.batteryLevel))
-                }
-                .padding(.horizontal, 4)
-            }
-
-            // Fans
-            if settings.showFans, !snapshot.fanSpeeds.isEmpty {
-                let allIdle = snapshot.fanSpeeds.allSatisfy { $0.currentRPM == 0 }
-                HStack {
-                    // Fills in while the fans spin, like the Fans tab icon
-                    Image(systemName: allIdle ? "fan" : "fan.fill")
-                        .foregroundColor(settings.theme.accent)
-                        .frame(width: 20)
-                    Text("Fans")
+                    Text("Battery")
                         .font(.callout)
                     Spacer()
-                    if allIdle {
-                        Text("Idle")
-                            .font(.callout.monospacedDigit())
-                            .foregroundColor(.secondary)
-                    } else {
-                        ForEach(snapshot.fanSpeeds, id: \.id) { fan in
-                            Text("\(fan.currentRPM) RPM")
+                    HStack(spacing: 8) {
+                        Text(String(format: "%.0f%%", snapshot.batteryLevel))
+                            .font(.callout.monospacedDigit().bold())
+                        if snapshot.isChargeOnHold {
+                            HStack(spacing: 3) {
+                                Image(systemName: "pause.circle.fill")
+                                Text("On hold")
+                            }
+                            .font(.callout)
+                            .foregroundColor(settings.effectiveSecondary)
+                            .help("Plugged in, but macOS is holding the charge (charge limit or Optimized Battery Charging)")
+                        } else {
+                            Text(batteryDetail)
                                 .font(.callout.monospacedDigit())
                                 .foregroundColor(.secondary)
                         }
                     }
                 }
-                .padding(.horizontal, 4)
+                UsageBar(percent: snapshot.batteryLevel, color: batteryColor(snapshot.batteryLevel))
             }
-
-            // Thermal Pressure
-            if settings.showThermalPressure, snapshot.thermalPressure != .nominal {
-                let thermalIcon: String = {
-                    switch snapshot.thermalPressure {
-                    case .critical: return "thermometer.sun.fill"
-                    case .serious:  return "thermometer.high"
-                    case .fair:     return "thermometer.medium"
-                    default:        return "thermometer.low"
-                    }
-                }()
-                HStack {
-                    Image(systemName: thermalIcon)
-                        .foregroundColor(settings.theme.danger)
-                    Text("Thermal Pressure: \(snapshot.thermalPressure.rawValue)")
-                        .font(.callout)
-                        .foregroundColor(settings.theme.danger)
-                    Spacer()
-                }
-                .padding(.horizontal, 4)
-            }
-
-            // MLX indicator
-            if settings.showMLXIndicator, snapshot.mlxActive {
-                HStack {
-                    Image(systemName: "point.3.connected.trianglepath.dotted")
-                        .foregroundColor(settings.effectiveTertiary)
-                    Text("MLX Active")
-                        .font(.callout)
-                    Spacer()
-                    Text(formatBytes(snapshot.mlxTotalGPUMemory))
+            .padding(.horizontal, 4)
+        case .fans:
+            let fastest = snapshot.fanSpeeds.map { $0.maxRPM > 0 ? Double($0.currentRPM) / Double($0.maxRPM) : 0 }.max() ?? 0
+            let allIdle = snapshot.fanSpeeds.allSatisfy { $0.currentRPM == 0 }
+            HStack {
+                // Fills in while the fans spin, like the Fans tab icon
+                Image(systemName: allIdle ? "fan" : "fan.fill")
+                    .foregroundColor(settings.fanColor(fastest))
+                    .frame(width: 20)
+                Text("Fans")
+                    .font(.callout)
+                Spacer()
+                if allIdle {
+                    Text("Idle")
                         .font(.callout.monospacedDigit())
                         .foregroundColor(.secondary)
+                } else {
+                    ForEach(snapshot.fanSpeeds, id: \.id) { fan in
+                        Text("\(fan.currentRPM) RPM")
+                            .font(.callout.monospacedDigit())
+                            .foregroundColor(.secondary)
+                    }
                 }
-                .padding(.horizontal, 4)
             }
+            .padding(.horizontal, 4)
+        case .thermalPressure:
+            let thermalIcon: String = {
+                switch snapshot.thermalPressure {
+                case .critical: return "thermometer.sun.fill"
+                case .serious:  return "thermometer.high"
+                case .fair:     return "thermometer.medium"
+                default:        return "thermometer.low"
+                }
+            }()
+            HStack {
+                Image(systemName: thermalIcon)
+                    .foregroundColor(settings.theme.danger)
+                Text("Thermal Pressure: \(snapshot.thermalPressure.rawValue)")
+                    .font(.callout)
+                    .foregroundColor(settings.theme.danger)
+                Spacer()
+            }
+            .padding(.horizontal, 4)
+        case .mlx:
+            HStack {
+                Image(systemName: "point.3.connected.trianglepath.dotted")
+                    .foregroundColor(settings.effectiveTertiary)
+                Text("MLX Active")
+                    .font(.callout)
+                Spacer()
+                Text(formatBytes(snapshot.mlxTotalGPUMemory))
+                    .font(.callout.monospacedDigit())
+                    .foregroundColor(.secondary)
+            }
+            .padding(.horizontal, 4)
         }
-        .padding(12)
     }
 
     // MARK: - Graph Section Helper
@@ -246,16 +246,6 @@ struct OverviewTabView: View {
     }
 
     // MARK: - Helpers
-
-    /// All bars start as accent. As usage increases, color shifts through
-    /// secondary → tertiary → warning → danger to indicate severity.
-    private func colorForUsage(_ pct: Double) -> Color {
-        if pct > 90 { return settings.theme.danger }
-        if pct > 80 { return settings.theme.warning }
-        if pct > 70 { return settings.effectiveTertiary }
-        if pct > 50 { return settings.effectiveSecondary }
-        return settings.theme.accent
-    }
 
     private func batteryColor(_ pct: Double) -> Color {
         // In RGB mode, always use the cycling accent color

@@ -4,13 +4,21 @@ struct MLXTabView: View {
     let snapshot: SystemSnapshot
     @EnvironmentObject var settings: SettingsManager
 
+    private enum Element: String, TabElement {
+        case processes, memory
+
+        static let orderKey = "mlxTabOrder"
+
+        func isDivided(from previous: Element?) -> Bool { true }
+    }
+
     var body: some View {
         VStack(spacing: 12) {
             // MLX Status Header
             HStack {
                 Image(systemName: "point.3.connected.trianglepath.dotted")
                     .font(.title2)
-                    .foregroundColor(.secondary)
+                    .foregroundColor(snapshot.mlxActive ? settings.effectiveTertiary : .secondary)
                 VStack(alignment: .leading) {
                     Text("MLX Processes")
                         .font(.callout.bold())
@@ -34,57 +42,17 @@ struct MLXTabView: View {
             .padding(.horizontal, 4)
 
             if snapshot.mlxActive {
-                Divider()
-
-                // Per-process breakdown
-                ForEach(snapshot.mlxProcesses, id: \.pid) { process in
-                    MLXProcessRow(process: process)
-                }
-
-                Divider()
-
-                // Memory impact on unified memory
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Unified Memory Impact")
-                        .font(.callout.bold())
-                        .foregroundColor(.secondary)
-
-                    if snapshot.gpuMemoryTotal > 0 {
-                        let mlxPct = Double(snapshot.mlxTotalGPUMemory) / Double(snapshot.gpuMemoryTotal) * 100
-                        HStack {
-                            Text(String(format: "MLX using %.1f%% of GPU memory budget", mlxPct))
-                                .font(.callout)
-                            Spacer()
-                        }
-
-                        // Stacked bar: MLX vs other GPU vs free
-                        GeometryReader { geo in
-                            let mlxFrac = Double(snapshot.mlxTotalGPUMemory) / Double(snapshot.gpuMemoryTotal)
-                            let otherGPU = Double(snapshot.gpuMemoryUsed.subtractingReportingOverflow(snapshot.mlxTotalGPUMemory).partialValue) / Double(snapshot.gpuMemoryTotal)
-
-                            HStack(spacing: 0) {
-                                Rectangle()
-                                    .fill(settings.theme.accent)
-                                    .frame(width: geo.size.width * min(mlxFrac, 1.0))
-                                Rectangle()
-                                    .fill(settings.effectiveSecondary.opacity(0.5))
-                                    .frame(width: geo.size.width * max(min(otherGPU, 1.0), 0))
-                                Rectangle()
-                                    .fill(settings.theme.muted.opacity(0.2))
+                RearrangeableStack(Element.self) { element in
+                    switch element {
+                    case .processes:
+                        VStack(spacing: 12) {
+                            ForEach(snapshot.mlxProcesses, id: \.pid) { process in
+                                MLXProcessRow(process: process)
                             }
-                            .clipShape(RoundedRectangle(cornerRadius: 3))
                         }
-                        .frame(height: 8)
-
-                        HStack(spacing: 12) {
-                            LegendDot(color: settings.theme.accent, label: "MLX")
-                            LegendDot(color: settings.effectiveSecondary.opacity(0.5), label: "Other GPU")
-                            LegendDot(color: settings.theme.muted.opacity(0.3), label: "Free")
-                        }
-                        .font(.callout)
+                    case .memory: memoryImpact
                     }
                 }
-                .padding(.horizontal, 4)
             } else {
                 Spacer()
 
@@ -107,6 +75,51 @@ struct MLXTabView: View {
             }
         }
         .padding(12)
+    }
+
+    /// MLX's share of unified memory.
+    private var memoryImpact: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Unified Memory Impact")
+                .font(.callout.bold())
+                .foregroundColor(.secondary)
+
+            if snapshot.gpuMemoryTotal > 0 {
+                let mlxPct = Double(snapshot.mlxTotalGPUMemory) / Double(snapshot.gpuMemoryTotal) * 100
+                HStack {
+                    Text(String(format: "MLX using %.1f%% of GPU memory budget", mlxPct))
+                        .font(.callout)
+                    Spacer()
+                }
+
+                // Stacked bar: MLX vs other GPU vs free
+                GeometryReader { geo in
+                    let mlxFrac = Double(snapshot.mlxTotalGPUMemory) / Double(snapshot.gpuMemoryTotal)
+                    let otherGPU = Double(snapshot.gpuMemoryUsed.subtractingReportingOverflow(snapshot.mlxTotalGPUMemory).partialValue) / Double(snapshot.gpuMemoryTotal)
+
+                    HStack(spacing: 0) {
+                        Rectangle()
+                            .fill(settings.theme.accent)
+                            .frame(width: geo.size.width * min(mlxFrac, 1.0))
+                        Rectangle()
+                            .fill(settings.effectiveSecondary.opacity(0.5))
+                            .frame(width: geo.size.width * max(min(otherGPU, 1.0), 0))
+                        Rectangle()
+                            .fill(settings.theme.muted.opacity(0.2))
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: 3))
+                }
+                .frame(height: 8)
+
+                HStack(spacing: 12) {
+                    LegendDot(color: settings.theme.accent, label: "MLX")
+                    LegendDot(color: settings.effectiveSecondary.opacity(0.5), label: "Other GPU")
+                    LegendDot(color: settings.theme.muted.opacity(0.3), label: "Free")
+                }
+                .font(.callout)
+            }
+        }
+        .padding(.horizontal, 4)
     }
 }
 

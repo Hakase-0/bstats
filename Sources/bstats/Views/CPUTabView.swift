@@ -5,43 +5,54 @@ struct CPUTabView: View {
     @EnvironmentObject var settings: SettingsManager
     @AppStorage("showAllCPUProcesses") private var showAllProcesses = false
 
+    private enum Element: String, TabElement {
+        case history, temperature, cores, processes
+
+        static let orderKey = "cpuTabOrder"
+
+        func isDivided(from previous: Element?) -> Bool {
+            let graphs: [Element?] = [.history, .temperature]
+            return !(graphs.contains(self) && graphs.contains(previous))
+        }
+    }
+
     var body: some View {
         VStack(spacing: 12) {
-            // CPU header
             cpuHeader
 
-            Divider()
-
-            // CPU usage sparkline
-            VStack(alignment: .leading, spacing: 4) {
-                Text("CPU History")
-                    .font(.callout.bold())
-                    .foregroundColor(.secondary)
-                SparklineView(data: snapshot.cpuHistory, height: 50, color: settings.theme.accent, minSpan: 5, upperLimit: 100) { v in
-                    v.graphAxisPercent
+            RearrangeableStack(Element.self, isShown: isShown) { element in
+                switch element {
+                case .history:
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("CPU History")
+                            .font(.callout.bold())
+                            .foregroundColor(.secondary)
+                        SparklineView(data: snapshot.cpuHistory, height: 50, color: settings.theme.accent, minSpan: 5, upperLimit: 100) { v in
+                            v.graphAxisPercent
+                        }
+                    }
+                    .padding(.horizontal, 4)
+                case .temperature:
+                    TemperatureGraph(title: "Temperature History", data: snapshot.cpuTempHistory)
+                        .padding(.horizontal, 4)
+                case .cores:
+                    coreGrid
+                case .processes:
+                    topProcesses
                 }
             }
-            .padding(.horizontal, 4)
-
-            if !snapshot.cpuTempHistory.isEmpty {
-                TemperatureGraph(title: "Temperature History", data: snapshot.cpuTempHistory)
-                    .padding(.horizontal, 4)
-            }
-
-            Divider()
-
-            // Per-core usage
-            if !snapshot.perCoreUsage.isEmpty {
-                coreGrid
-                Divider()
-            }
-
-            // Top CPU processes
-            topProcesses
 
             Spacer()
         }
         .padding(12)
+    }
+
+    private func isShown(_ element: Element) -> Bool {
+        switch element {
+        case .temperature: return !snapshot.cpuTempHistory.isEmpty
+        case .cores: return !snapshot.perCoreUsage.isEmpty
+        default: return true
+        }
     }
 
     // MARK: - Header
@@ -50,7 +61,7 @@ struct CPUTabView: View {
         HStack {
             Image(systemName: "cpu")
                 .font(.title2)
-                .foregroundColor(.secondary)
+                .foregroundColor(settings.usageColor(snapshot.cpuUsage))
             VStack(alignment: .leading) {
                 Text(cpuName())
                     .font(.callout.bold())

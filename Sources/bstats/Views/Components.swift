@@ -575,6 +575,8 @@ enum CachedDateFormatter {
 /// Packs views left to right, wrapping to a new row when one is full.
 struct FlowLayout: Layout {
     var spacing: CGFloat = 6
+    /// Between rows; the same as `spacing` unless set.
+    var rowSpacing: CGFloat?
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         arrange(subviews, width: proposal.width ?? .infinity).size
@@ -593,7 +595,7 @@ struct FlowLayout: Layout {
             // The half point absorbs rounding, so a row measured as fitting still fits when placed
             if x > 0, x + size.width > width + 0.5 {
                 x = 0
-                y += rowHeight + spacing
+                y += rowHeight + (rowSpacing ?? spacing)
                 rowHeight = 0
             }
             origins.append(CGPoint(x: x, y: y))

@@ -295,6 +295,26 @@ class SettingsManager: ObservableObject {
         useSecondaryColors ? theme.tertiary : theme.accent
     }
 
+    // MARK: - Status Colors
+    // Icons and bars take the color of the status they show.
+
+    /// Usage percentage. Starts as accent and shifts through
+    /// secondary → tertiary → warning → danger as it rises.
+    func usageColor(_ pct: Double) -> Color {
+        if pct > 90 { return theme.danger }
+        if pct > 80 { return theme.warning }
+        if pct > 70 { return effectiveTertiary }
+        if pct > 50 { return effectiveSecondary }
+        return theme.accent
+    }
+
+    /// Fan speed as a fraction (0–1) of its maximum.
+    func fanColor(_ fraction: Double) -> Color {
+        if fraction < 0.5 { return theme.accent }
+        if fraction < 0.8 { return effectiveSecondary }
+        return theme.danger
+    }
+
     // Menu bar segments — ordered list of widgets to display
     @AppStorage("menuBarSegmentsJSON") private var menuBarSegmentsJSON: String = ""
 
@@ -325,6 +345,18 @@ class SettingsManager: ObservableObject {
     static let defaultSegments: [MenuBarSegment] = [
         MenuBarSegment(widgetType: .cpu, showSparkline: true)
     ]
+
+    // MARK: - Element Order
+
+    /// A tab's elements in the user's chosen order, hidden ones included.
+    func elementOrder<Element: TabElement>(_ type: Element.Type) -> [Element] {
+        Element.order(from: UserDefaults.standard.string(forKey: Element.orderKey) ?? "")
+    }
+
+    func setElementOrder<Element: TabElement>(_ order: [Element]) {
+        objectWillChange.send()
+        UserDefaults.standard.set(order.map(\.rawValue).joined(separator: ","), forKey: Element.orderKey)
+    }
 
     // MARK: - Overview Widget Visibility
     // Bars (progress bars with labels)
