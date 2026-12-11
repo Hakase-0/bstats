@@ -62,7 +62,7 @@ struct WeatherTabView: View {
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(settings.formatTemp(w.temperature))
-                        .font(.system(size: 28, weight: .medium, design: .rounded))
+                        .font(.title2.monospacedDigit().bold())
                     Text(w.conditionText)
                         .font(.callout)
                         .foregroundColor(.secondary)
@@ -143,13 +143,15 @@ struct WeatherTabView: View {
                 .foregroundColor(.secondary)
 
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 10) {
+                HStack(alignment: .top, spacing: 10) {
                     ForEach(w.hourly) { hour in
                         VStack(spacing: 3) {
                             Text(hourString(hour.time))
                                 .font(.system(size: 11))
                                 .foregroundColor(.secondary)
+                            // Symbols differ in height; a fixed frame keeps the rows level
                             weatherIcon(hour.conditionIcon, code: hour.conditionCode, size: 14)
+                                .frame(height: 18)
                             Text(settings.formatTemp(hour.temperature))
                                 .font(.callout.monospacedDigit().bold())
                             if hour.precipitationProbability > 0 {

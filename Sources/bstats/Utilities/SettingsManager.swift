@@ -367,16 +367,12 @@ class SettingsManager: ObservableObject {
         saveVisibleTabs(tabs)
     }
 
-    /// Move `tab` into `target`'s slot in the tab bar, showing it if it was hidden.
-    func moveTab(_ tab: PopoverTab, to target: PopoverTab) {
-        var tabs = loadVisibleTabs()
-        guard tab != target, let to = tabs.firstIndex(of: target) else { return }
-        if let from = tabs.firstIndex(of: tab) {
-            tabs.move(fromOffsets: IndexSet(integer: from), toOffset: to > from ? to + 1 : to)
-        } else {
-            tabs.insert(tab, at: to)
-        }
-        saveVisibleTabs(tabs)
+    /// Put `tab` at `index` among the other visible tabs, showing it if it was hidden.
+    func placeTab(_ tab: PopoverTab, at index: Int) {
+        let current = loadVisibleTabs()
+        var tabs = current.filter { $0 != tab }
+        tabs.insert(tab, at: min(max(index, 0), tabs.count))
+        if tabs != current { saveVisibleTabs(tabs) }
     }
 
     /// Decoded-tab cache keyed by the raw JSON. Tab buttons ask isTabVisible for

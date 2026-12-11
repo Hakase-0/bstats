@@ -89,9 +89,22 @@ struct OverviewTabView: View {
             // Network history graph
             if settings.showNetworkGraph {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Network")
-                        .font(.callout.bold())
-                        .foregroundColor(.secondary)
+                    HStack(spacing: 4) {
+                        Text("Network")
+                            .font(.callout.bold())
+                        Spacer()
+                        if let network = snapshot.activeNetwork {
+                            Image(systemName: network.icon)
+                                .font(.system(size: 10))
+                            Text(network.name)
+                                .font(.callout)
+                                .lineLimit(1)
+                        } else {
+                            Text("Not connected")
+                                .font(.callout)
+                        }
+                    }
+                    .foregroundColor(.secondary)
                     SparklineView(data: snapshot.networkDownHistory, height: 50,
                                   color: settings.theme.accent) { v in
                         formatBytes(v) + "/s"
@@ -154,13 +167,15 @@ struct OverviewTabView: View {
 
             // Fans
             if settings.showFans, !snapshot.fanSpeeds.isEmpty {
+                let allIdle = snapshot.fanSpeeds.allSatisfy { $0.currentRPM == 0 }
                 HStack {
-                    Image(systemName: "fan")
+                    // Fills in while the fans spin, like the Fans tab icon
+                    Image(systemName: allIdle ? "fan" : "fan.fill")
+                        .foregroundColor(settings.theme.accent)
                         .frame(width: 20)
                     Text("Fans")
                         .font(.callout)
                     Spacer()
-                    let allIdle = snapshot.fanSpeeds.allSatisfy { $0.currentRPM == 0 }
                     if allIdle {
                         Text("Idle")
                             .font(.callout.monospacedDigit())

@@ -49,7 +49,7 @@ struct SystemSnapshot {
     // Network
     var downloadRate: Double = 0                // Bytes/sec
     var uploadRate: Double = 0                  // Bytes/sec
-    var activeInterface: String = ""
+    var activeNetwork: ActiveNetwork?       // nil = not connected
     var ipAddresses: [IPAddressInfo] = []
     var topNetworkProcesses: [NetworkProcessInfo] = []
 
@@ -115,6 +115,34 @@ struct FanReading {
     var currentRPM: Int
     var targetRPM: Int
     var maxRPM: Int
+}
+
+/// The network connection traffic currently goes through.
+struct ActiveNetwork: Equatable {
+    enum Kind { case wifi, wired, vpn }
+
+    var kind: Kind
+    var name: String             // Wi-Fi network name if readable, else the service name ("Wi-Fi")
+    var interface: String        // BSD name, e.g. "en0"
+
+    var icon: String {
+        switch kind {
+        case .wifi:  return "wifi"
+        case .wired: return "cable.connector"
+        case .vpn:   return "network.badge.shield.half.filled"
+        }
+    }
+
+    /// "Wi-Fi · en0", without repeating the kind when it's already the name.
+    var detail: String {
+        let label: String
+        switch kind {
+        case .wifi:  label = "Wi-Fi"
+        case .wired: label = "Wired"
+        case .vpn:   label = "VPN"
+        }
+        return label == name ? interface : "\(label) · \(interface)"
+    }
 }
 
 struct NetworkProcessInfo: Identifiable {

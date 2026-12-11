@@ -24,7 +24,7 @@ class MonitorAggregator: ObservableObject {
     // Cached results from background work
     private var cachedTopCPU: [ProcessCPUInfo] = []
     private var cachedTopMem: [ProcessMemoryInfo] = []
-    private var cachedNet = NetworkInfo(downloadBytesPerSec: 0, uploadBytesPerSec: 0, interfaceName: "", ipAddresses: [], topProcesses: [])
+    private var cachedNet = NetworkInfo(downloadBytesPerSec: 0, uploadBytesPerSec: 0, connection: nil, ipAddresses: [], topProcesses: [])
     private var cachedBluetooth: [BluetoothDeviceInfo] = []
     private var cachedThermal = ThermalInfo(cpuTemp: 0, gpuTemp: 0, ssdTemp: 0, fans: [], pressure: .nominal)
     private var cachedBattery = BatteryInfo(level: 0, isCharging: false, cycleCount: 0, health: 0, timeRemaining: 0, timeToCharge: 0, wattage: 0)
@@ -386,7 +386,7 @@ class MonitorAggregator: ObservableObject {
         // Network + Bluetooth: use cached (updated in background)
         snapshot.downloadRate = cachedNet.downloadBytesPerSec
         snapshot.uploadRate = cachedNet.uploadBytesPerSec
-        snapshot.activeInterface = cachedNet.interfaceName
+        snapshot.activeNetwork = cachedNet.connection
         snapshot.ipAddresses = cachedNet.ipAddresses
         snapshot.topNetworkProcesses = cachedNet.topProcesses
         snapshot.bluetoothDevices = cachedBluetooth

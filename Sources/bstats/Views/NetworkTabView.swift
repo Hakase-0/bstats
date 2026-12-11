@@ -8,13 +8,14 @@ struct NetworkTabView: View {
         VStack(spacing: 12) {
             // Interface info
             HStack {
-                Image(systemName: "network")
+                Image(systemName: snapshot.activeNetwork?.icon ?? "network")
                     .font(.title2)
                     .foregroundColor(.secondary)
                 VStack(alignment: .leading) {
-                    Text("Network")
+                    Text(snapshot.activeNetwork?.name ?? "Network")
                         .font(.callout.bold())
-                    Text(snapshot.activeInterface.isEmpty ? "No active interface" : snapshot.activeInterface)
+                        .lineLimit(1)
+                    Text(snapshot.activeNetwork?.detail ?? "Not connected")
                         .font(.callout)
                         .foregroundColor(.secondary)
                 }

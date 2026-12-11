@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 
 struct SettingsView: View {
     @EnvironmentObject var settings: SettingsManager
+    @EnvironmentObject var weather: WeatherService
     @ObservedObject private var updateManager = UpdateManager.shared
 
     private enum SettingsTab: String, CaseIterable {
@@ -150,6 +151,19 @@ struct SettingsView: View {
 
     /// Tab being dragged in the Visible Tabs editor.
     @State private var draggingTab: PopoverTab?
+    /// Where a tab dragged up from Available would land in the Active bar.
+    @State private var tabPreviewIndex: Int?
+    @State private var tabPillWidths: [PopoverTab: CGFloat] = [:]
+    @State private var tabBarWidth: CGFloat = 0
+
+    /// The Active bar's tabs, including the preview of one being dragged in.
+    private var activeBarTabs: [PopoverTab] {
+        var tabs = visibleTabs
+        if let tab = draggingTab, let index = tabPreviewIndex, !tabs.contains(tab) {
+            tabs.insert(tab, at: min(index, tabs.count))
+        }
+        return tabs
+    }
 
     private var tabActiveBar: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -158,41 +172,44 @@ struct SettingsView: View {
                 .foregroundColor(.secondary)
 
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 4) {
-                    if visibleTabs.isEmpty {
-                        Text("Click below to add tabs")
-                            .font(.caption)
-                            .foregroundColor(.secondary)
-                            .padding(.horizontal, 8)
-                    }
-                    ForEach(visibleTabs) { tab in
-                        TabPillView(tab: tab, isActive: true, theme: settings.theme) {
+                HStack(spacing: TabBarDropDelegate.spacing) {
+                    ForEach(activeBarTabs) { tab in
+                        draggablePill(tab, isActive: true) {
                             if visibleTabs.count > 1 {
                                 settings.setTabVisible(tab, visible: false)
                             }
                         }
-                        .opacity(draggingTab == tab ? 0.4 : 1)
-                        .onDrag {
-                            draggingTab = tab
-                            return NSItemProvider(object: tab.rawValue as NSString)
-                        }
-                        .onDrop(of: [.text], delegate: TabReorderDropDelegate(
-                            target: tab, settings: settings, dragging: $draggingTab))
                     }
                 }
                 .padding(.vertical, 4)
-                .padding(.horizontal, 2)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                // Dropping on empty space: a hidden tab is added at the end
-                .onDrop(of: [.text], delegate: TabAreaDropDelegate(
-                    showsTabs: true, settings: settings, dragging: $draggingTab))
+                .padding(.horizontal, TabBarDropDelegate.inset)
+                // Fill the bar, so the empty space after the last tab takes drops too
+                .frame(minWidth: tabBarWidth, minHeight: 32, alignment: .leading)
+                .contentShape(Rectangle())
+                // One drop target for the whole bar: a target per pill would report an
+                // exit at every gap, and the preview would flicker
+                .onDrop(of: [.text], delegate: TabBarDropDelegate(
+                    settings: settings, widths: tabPillWidths,
+                    dragging: $draggingTab, previewIndex: $tabPreviewIndex))
             }
             .frame(height: 32)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { tabBarWidth = $0 }
             .background(
                 RoundedRectangle(cornerRadius: 6)
                     .fill(.bar)
                     .shadow(color: .black.opacity(0.08), radius: 2)
             )
+        }
+        // A drag dropped anywhere else reports nothing, so watch for the mouse button
+        // to come up; otherwise the tab would stay dimmed
+        .task(id: draggingTab) {
+            guard draggingTab != nil else { return }
+            repeat {
+                try? await Task.sleep(for: .milliseconds(300))
+                if Task.isCancelled { return }
+            } while NSEvent.pressedMouseButtons & 1 != 0
+            draggingTab = nil
+            tabPreviewIndex = nil
         }
     }
 
@@ -202,29 +219,38 @@ struct SettingsView: View {
                 .font(.system(size: 10, weight: .medium))
                 .foregroundColor(.secondary)
 
-            let columns = [GridItem(.adaptive(minimum: 80), spacing: 6)]
-            LazyVGrid(columns: columns, spacing: 6) {
+            FlowLayout(spacing: 6) {
                 ForEach(hiddenTabs) { tab in
-                    TabPillView(tab: tab, isActive: false, theme: settings.theme) {
+                    draggablePill(tab, isActive: false) {
                         settings.setTabVisible(tab, visible: true)
-                    }
-                    .onDrag {
-                        draggingTab = tab
-                        return NSItemProvider(object: tab.rawValue as NSString)
                     }
                 }
             }
             .padding(6)
-            .frame(maxWidth: .infinity, minHeight: 32)
+            .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
+            .contentShape(Rectangle())
             // Dropping an active tab here hides it
-            .onDrop(of: [.text], delegate: TabAreaDropDelegate(
-                showsTabs: false, settings: settings, dragging: $draggingTab))
+            .onDrop(of: [.text], delegate: TabPoolDropDelegate(
+                settings: settings, dragging: $draggingTab))
             .background(
                 RoundedRectangle(cornerRadius: 6)
                     .fill(Color.secondary.opacity(0.05))
                     .strokeBorder(Color.secondary.opacity(0.2), style: StrokeStyle(lineWidth: 1, dash: [4]))
             )
         }
+    }
+
+    /// A tab pill that can be dragged, dimmed while it's the one being dragged.
+    private func draggablePill(_ tab: PopoverTab, isActive: Bool, action: @escaping () -> Void) -> some View {
+        TabPillView(tab: tab, iconName: tab.iconName(weather: weather.weather),
+                    isActive: isActive, theme: settings.theme, action: action)
+            .fixedSize()
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { tabPillWidths[tab] = $0 }
+            .opacity(draggingTab == tab ? 0.4 : 1)
+            .onDrag {
+                draggingTab = tab
+                return NSItemProvider(object: tab.rawValue as NSString)
+            }
     }
 
     /// A themed segmented picker that uses the accent color instead of system blue.
@@ -827,6 +853,7 @@ struct SettingsView: View {
 
 struct TabPillView: View {
     let tab: PopoverTab
+    let iconName: String
     let isActive: Bool
     let theme: ColorTheme
     let action: () -> Void
@@ -835,14 +862,10 @@ struct TabPillView: View {
 
     var body: some View {
         HStack(spacing: 3) {
-            if tab == .overview {
-                Text("監")
-                    .font(.custom("HiraMinProN-W6", size: 11))
-                    .foregroundColor(theme.accent)
-            } else if tab.usesBluetooth {
+            if tab.usesBluetooth {
                 BluetoothIconView(size: 10, color: theme.accent)
             } else {
-                Image(systemName: tab.iconName)
+                Image(systemName: iconName)
                     .font(.system(size: 9))
                     .foregroundColor(theme.accent)
             }
@@ -868,44 +891,73 @@ struct TabPillView: View {
 
 // MARK: - Tab Drag & Drop
 
-/// Drop onto an active tab pill: the dragged tab takes its slot. Active tabs move
-/// live as the pointer passes over others; a hidden tab is inserted on drop.
-private struct TabReorderDropDelegate: DropDelegate {
-    let target: PopoverTab
-    let settings: SettingsManager
-    @Binding var dragging: PopoverTab?
+/// The Active bar. An active tab moves live as it's dragged along; one from Available
+/// shows a preview where it would land, and is only added on drop.
+private struct TabBarDropDelegate: DropDelegate {
+    static let spacing: CGFloat = 4
+    static let inset: CGFloat = 2
 
-    func dropEntered(info: DropInfo) {
-        guard let tab = dragging, tab != target, settings.isTabVisible(tab) else { return }
-        withAnimation(.easeInOut(duration: 0.15)) { settings.moveTab(tab, to: target) }
+    let settings: SettingsManager
+    let widths: [PopoverTab: CGFloat]
+    @Binding var dragging: PopoverTab?
+    @Binding var previewIndex: Int?
+
+    func validateDrop(info: DropInfo) -> Bool { dragging != nil }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        if let tab = dragging {
+            let index = slot(for: tab, x: info.location.x)
+            withAnimation(.easeInOut(duration: 0.15)) {
+                if settings.isTabVisible(tab) {
+                    settings.placeTab(tab, at: index)
+                } else if previewIndex != index {
+                    previewIndex = index
+                }
+            }
+        }
+        return DropProposal(operation: .move)
     }
 
-    func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
+    func dropExited(info: DropInfo) {
+        withAnimation(.easeInOut(duration: 0.15)) { previewIndex = nil }
+    }
 
     func performDrop(info: DropInfo) -> Bool {
-        defer { dragging = nil }
+        defer { dragging = nil; previewIndex = nil }
         guard let tab = dragging else { return false }
-        if !settings.isTabVisible(tab) { settings.moveTab(tab, to: target) }
+        settings.placeTab(tab, at: slot(for: tab, x: info.location.x))
         return true
+    }
+
+    /// The position among the other tabs that would put `tab` closest to `x`. Worked out
+    /// from the tab widths rather than what's on screen, which moves with the preview.
+    private func slot(for tab: PopoverTab, x: CGFloat) -> Int {
+        let others = settings.orderedVisibleTabs.filter { $0 != tab }
+        func width(_ t: PopoverTab) -> CGFloat { widths[t] ?? 60 }
+        var start = Self.inset
+        var best = (index: 0, distance: CGFloat.infinity)
+        for index in 0...others.count {
+            let distance = abs(x - (start + width(tab) / 2))
+            if distance < best.distance { best = (index, distance) }
+            if index < others.count { start += width(others[index]) + Self.spacing }
+        }
+        return best.index
     }
 }
 
-/// Drop onto the Active bar's empty space (adds a hidden tab at the end) or onto
-/// the Available pool (hides an active tab, keeping at least one).
-private struct TabAreaDropDelegate: DropDelegate {
-    let showsTabs: Bool
+/// The Available pool: dropping an active tab hides it, keeping at least one.
+private struct TabPoolDropDelegate: DropDelegate {
     let settings: SettingsManager
     @Binding var dragging: PopoverTab?
+
+    func validateDrop(info: DropInfo) -> Bool { dragging != nil }
 
     func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
 
     func performDrop(info: DropInfo) -> Bool {
         defer { dragging = nil }
         guard let tab = dragging else { return false }
-        let visible = settings.isTabVisible(tab)
-        if showsTabs, !visible {
-            settings.setTabVisible(tab, visible: true)
-        } else if !showsTabs, visible, settings.orderedVisibleTabs.count > 1 {
+        if settings.isTabVisible(tab), settings.orderedVisibleTabs.count > 1 {
             settings.setTabVisible(tab, visible: false)
         }
         return true

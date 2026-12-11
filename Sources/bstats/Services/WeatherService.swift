@@ -288,8 +288,8 @@ class WeatherService: NSObject, ObservableObject, CLLocationManagerDelegate {
 
     private func fetchWeather(lat: Double, lon: Double) {
         let urlStr = "https://api.open-meteo.com/v1/forecast?latitude=\(lat)&longitude=\(lon)"
-            + "&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m,pressure_msl,uv_index,visibility,dew_point_2m"
-            + "&hourly=temperature_2m,weather_code,precipitation_probability"
+            + "&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m,pressure_msl,uv_index,visibility,dew_point_2m,is_day"
+            + "&hourly=temperature_2m,weather_code,precipitation_probability,is_day"
             + "&daily=temperature_2m_max,temperature_2m_min,weather_code,precipitation_probability_max,sunrise,sunset"
             + "&temperature_unit=celsius&wind_speed_unit=kmh&forecast_days=14&forecast_hours=24"
             // Local days/times for the location. Without this, daily highs/lows are
@@ -314,7 +314,8 @@ class WeatherService: NSObject, ObservableObject, CLLocationManagerDelegate {
             let visibility = (current["visibility"] as? Double ?? 0) / 1000  // m -> km
             let dewPoint = current["dew_point_2m"] as? Double ?? 0
 
-            let (text, icon) = Self.describeWeatherCode(code)
+            let isDay = (current["is_day"] as? Int ?? 1) == 1
+            let (text, icon) = Self.describeWeatherCode(code, isDay: isDay)
 
             // Hourly / sunrise / sunset times come back in the location's local time
             // (no offset in the string), so parse them in that timezone.
@@ -345,10 +346,11 @@ class WeatherService: NSObject, ObservableObject, CLLocationManagerDelegate {
                let temps = h["temperature_2m"] as? [Double],
                let codes = h["weather_code"] as? [Int],
                let precip = h["precipitation_probability"] as? [Int] {
+                let isDay = h["is_day"] as? [Int] ?? []
                 for i in 0..<min(times.count, temps.count) {
                     guard let t = iso.date(from: times[i]) else { continue }
                     let c = i < codes.count ? codes[i] : 0
-                    let (_, hIcon) = Self.describeWeatherCode(c)
+                    let (_, hIcon) = Self.describeWeatherCode(c, isDay: i < isDay.count ? isDay[i] == 1 : true)
                     hourly.append(HourlyForecast(
                         time: t, temperature: temps[i], conditionCode: c,
                         conditionIcon: hIcon,
@@ -465,11 +467,12 @@ class WeatherService: NSObject, ObservableObject, CLLocationManagerDelegate {
 
     // MARK: - WMO Weather Code mapping
 
-    static func describeWeatherCode(_ code: Int) -> (text: String, icon: String) {
+    /// Daily forecasts use the daytime icon; at night the sun becomes a moon.
+    static func describeWeatherCode(_ code: Int, isDay: Bool = true) -> (text: String, icon: String) {
         switch code {
-        case 0:         return ("Clear", "sun.max.fill")
-        case 1:         return ("Mostly Clear", "sun.max.fill")
-        case 2:         return ("Partly Cloudy", "cloud.sun.fill")
+        case 0:         return ("Clear", isDay ? "sun.max.fill" : "moon.stars.fill")
+        case 1:         return ("Mostly Clear", isDay ? "sun.max.fill" : "moon.stars.fill")
+        case 2:         return ("Partly Cloudy", isDay ? "cloud.sun.fill" : "cloud.moon.fill")
         case 3:         return ("Overcast", "cloud.fill")
         case 45:        return ("Fog", "cloud.fog.fill")
         case 48:        return ("Freezing Fog", "cloud.fog.fill")
@@ -487,7 +490,7 @@ class WeatherService: NSObject, ObservableObject, CLLocationManagerDelegate {
         case 73:        return ("Snow", "cloud.snow.fill")
         case 75:        return ("Heavy Snow", "wind.snow")
         case 77:        return ("Snow Grains", "cloud.hail.fill")
-        case 80:        return ("Light Showers", "cloud.sun.rain.fill")
+        case 80:        return ("Light Showers", isDay ? "cloud.sun.rain.fill" : "cloud.moon.rain.fill")
         case 81:        return ("Showers", "cloud.rain.fill")
         case 82:        return ("Heavy Showers", "cloud.heavyrain.fill")
         case 85:        return ("Light Snow Showers", "cloud.snow.fill")

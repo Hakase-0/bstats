@@ -26,7 +26,7 @@ enum PopoverTab: String, CaseIterable, Codable, Identifiable {
     /// Bluetooth returns "" since it uses a custom shape.
     var iconName: String {
         switch self {
-        case .overview:    return "gauge.with.dots.needle.67percent"
+        case .overview:    return "house"
         case .cpu:         return "cpu"
         case .memory:      return "memorychip"
         case .gpu:         return "rectangle.3.group"
@@ -37,6 +37,16 @@ enum PopoverTab: String, CaseIterable, Codable, Identifiable {
         case .weather:     return "cloud.sun.fill"
         case .fanControl:  return "fan"
         case .privacy:     return "lock.shield"
+        }
+    }
+
+    /// The icon for this tab right now: Weather follows the current conditions and
+    /// Fans fills in while any fan is spinning.
+    func iconName(weather: WeatherData, fansRunning: Bool = false) -> String {
+        switch self {
+        case .weather where !weather.conditionIcon.isEmpty: return weather.conditionIcon
+        case .fanControl where fansRunning: return "fan.fill"
+        default: return iconName
         }
     }
 
@@ -57,6 +67,7 @@ struct MainPopoverView: View {
     /// tab bar, footer and chrome stay untouched while data streams in.
     let aggregator: MonitorAggregator
     @State private var popoverVisible = false
+    @State private var fansRunning = false
     @ObservedObject var weatherService: WeatherService
     @EnvironmentObject var settings: SettingsManager
     @State private var selectedTab: PopoverTab = .overview
@@ -66,13 +77,8 @@ struct MainPopoverView: View {
         settings.orderedVisibleTabs
     }
 
-    /// Returns the icon for a tab, with dynamic weather icon when available.
     private func iconName(for tab: PopoverTab) -> String {
-        if tab == .weather {
-            let icon = weatherService.weather.conditionIcon
-            return icon.isEmpty ? tab.iconName : icon
-        }
-        return tab.iconName
+        tab.iconName(weather: weatherService.weather, fansRunning: fansRunning)
     }
 
     var body: some View {
@@ -96,6 +102,10 @@ struct MainPopoverView: View {
         )
         .clipShape(RoundedRectangle(cornerRadius: 10))
         .onReceive(aggregator.$isPopoverVisible.removeDuplicates()) { popoverVisible = $0 }
+        // Reduced to one Bool, so the tab bar only redraws when the fans start or stop
+        .onReceive(aggregator.$latestSnapshot
+            .map { $0.fanSpeeds.contains { $0.currentRPM > 0 } }
+            .removeDuplicates()) { fansRunning = $0 }
         .onReceive(NotificationCenter.default.publisher(for: .selectPopoverTab)) { note in
             if let raw = note.object as? String, let tab = PopoverTab(rawValue: raw),
                visibleTabs.contains(tab) {
@@ -122,10 +132,7 @@ struct MainPopoverView: View {
 
     @ViewBuilder
     private func tabIcon(for tab: PopoverTab, isSelected: Bool) -> some View {
-        if tab == .overview {
-            Text("監")
-                .font(.custom("HiraMinProN-W6", size: 11))
-        } else if tab.usesBluetooth {
+        if tab.usesBluetooth {
             BluetoothIconView(
                 size: 12,
                 color: isSelected ? settings.theme.accent : .secondary
@@ -143,7 +150,7 @@ struct MainPopoverView: View {
                     tab: tab,
                     isSelected: selectedTab == tab,
                     icon: { sel in tabIcon(for: tab, isSelected: sel) },
-                    iconName: { iconName(for: tab) },
+                    iconName: iconName(for:),
                     theme: settings.theme
                 ) {
                     selectedTab = tab
@@ -229,7 +236,7 @@ struct TabBarButton<Icon: View>: View {
     let tab: PopoverTab
     let isSelected: Bool
     @ViewBuilder let icon: (Bool) -> Icon
-    let iconName: () -> String
+    let iconName: (PopoverTab) -> String
     let theme: ColorTheme
     let action: () -> Void
 
@@ -278,7 +285,7 @@ struct TabBarButton<Icon: View>: View {
                             if hidden.usesBluetooth {
                                 Label(hidden.label, systemImage: "dot.radiowaves.right")
                             } else {
-                                Label(hidden.label, systemImage: hidden.iconName)
+                                Label(hidden.label, systemImage: iconName(hidden))
                             }
                         }
                     }

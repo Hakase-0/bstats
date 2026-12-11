@@ -1,10 +1,11 @@
+import CoreWLAN
 import Foundation
 import SystemConfiguration
 
 struct NetworkInfo {
     var downloadBytesPerSec: Double
     var uploadBytesPerSec: Double
-    var interfaceName: String
+    var connection: ActiveNetwork?
     var ipAddresses: [IPAddressInfo]
     var topProcesses: [NetworkProcessInfo]
 }
@@ -12,7 +13,10 @@ struct NetworkInfo {
 class NetworkMonitor {
     private var previousCounters: [String: (bytesIn: UInt64, bytesOut: UInt64)] = [:]
     private var lastRates: (down: Double, up: Double) = (0, 0)
-    private var lastInterface = ""
+    private let store = SCDynamicStoreCreate(nil, "bstats" as CFString, nil, nil)
+    private var connection: ActiveNetwork?
+    private var connectionService = ""
+    private var lastConnectionRead: Date?
     private var previousTimestamp: Date?
     private var previousProcessBytes: [String: (bytesIn: Double, bytesOut: Double)] = [:]
     private var previousProcessTimestamp: Date?
@@ -35,8 +39,7 @@ class NetworkMonitor {
             downRate = lastRates.down
             upRate = lastRates.up
         } else {
-            let (counters, iface) = readNetworkBytes()
-            lastInterface = iface
+            let counters = readNetworkBytes()
             if elapsed > 0 {
                 // Delta per interface. Interfaces come and go (VPN tunnels, Wi‑Fi
                 // changes) and a recreated one restarts its counters; summing first
@@ -56,7 +59,7 @@ class NetworkMonitor {
             previousTimestamp = now
             lastRates = (downRate, upRate)
         }
-        let iface = lastInterface
+        updateConnection(now: now)
 
         if includeProcesses {
             var procElapsed = previousProcessTimestamp.map { now.timeIntervalSince($0) } ?? 0
@@ -81,7 +84,7 @@ class NetworkMonitor {
         return NetworkInfo(
             downloadBytesPerSec: max(downRate, 0),
             uploadBytesPerSec: max(upRate, 0),
-            interfaceName: iface,
+            connection: connection,
             ipAddresses: ips,
             topProcesses: topProcs
         )
@@ -165,6 +168,43 @@ class NetworkMonitor {
         return Array(sorted.prefix(count))
     }
 
+    // MARK: - Connection In Use
+
+    /// Find the network macOS is routing through (its primary service). Checking which
+    /// one that is costs next to nothing; looking up its name asks the Wi-Fi daemon, so
+    /// that's only done when it changes, or every 10 s to notice a new Wi-Fi network.
+    private func updateConnection(now: Date) {
+        func value(_ key: String) -> [String: Any]? {
+            store.flatMap { SCDynamicStoreCopyValue($0, key as CFString) as? [String: Any] }
+        }
+        guard let primary = value("State:/Network/Global/IPv4") ?? value("State:/Network/Global/IPv6"),
+              let interface = primary["PrimaryInterface"] as? String else {
+            if connection != nil { lastIPRead = nil }
+            connection = nil
+            return
+        }
+        let service = primary["PrimaryService"] as? String ?? ""
+        let changed = connection?.interface != interface || connectionService != service
+        if !changed, let last = lastConnectionRead, now.timeIntervalSince(last) < 10 { return }
+        if changed { lastIPRead = nil }  // new connection, new addresses
+        connectionService = service
+        lastConnectionRead = now
+
+        // The name shown in System Settings, e.g. "Wi-Fi", "USB 10/100/1000 LAN" or a VPN's name
+        let serviceName = value("Setup:/Network/Service/\(service)")?["UserDefinedName"] as? String
+
+        let wifi = CWWiFiClient.shared()
+        if CWWiFiClient.interfaceNames()?.contains(interface) == true {
+            // macOS only reveals the Wi-Fi name to apps with Location access
+            let ssid = wifi.interface(withName: interface)?.ssid()
+            connection = ActiveNetwork(kind: .wifi, name: ssid ?? "Wi-Fi", interface: interface)
+        } else if ["utun", "ipsec", "ppp"].contains(where: interface.hasPrefix) {
+            connection = ActiveNetwork(kind: .vpn, name: serviceName ?? "VPN", interface: interface)
+        } else {
+            connection = ActiveNetwork(kind: .wired, name: serviceName ?? "Wired", interface: interface)
+        }
+    }
+
     // MARK: - IP Addresses
 
     private func readIPAddresses() -> [IPAddressInfo] {
@@ -223,15 +263,14 @@ class NetworkMonitor {
         return (data.ifmd_data.ifi_ibytes, data.ifmd_data.ifi_obytes)
     }
 
-    /// Per-interface byte counters for the interfaces we count, plus the active one.
-    private func readNetworkBytes() -> (counters: [String: (bytesIn: UInt64, bytesOut: UInt64)], interface: String) {
+    /// Per-interface byte counters for the interfaces we count.
+    private func readNetworkBytes() -> [String: (bytesIn: UInt64, bytesOut: UInt64)] {
         var counters: [String: (bytesIn: UInt64, bytesOut: UInt64)] = [:]
-        var activeInterface = "en0"
 
         // Use getifaddrs to read per-interface statistics
         var ifaddr: UnsafeMutablePointer<ifaddrs>?
         guard getifaddrs(&ifaddr) == 0, let firstAddr = ifaddr else {
-            return ([:], "")
+            return [:]
         }
         defer { freeifaddrs(ifaddr) }
 
@@ -245,10 +284,6 @@ class NetworkMonitor {
                let addr = ptr.pointee.ifa_addr, addr.pointee.sa_family == UInt8(AF_LINK) {
                 if let c = interfaceCounters(name) {
                     counters[name] = c
-                    // Track the busiest interface as "active"
-                    if c.bytesIn > 0 && name.hasPrefix("en") {
-                        activeInterface = name
-                    }
                 }
             }
 
@@ -256,6 +291,6 @@ class NetworkMonitor {
             ptr = next
         }
 
-        return (counters, activeInterface)
+        return counters
     }
 }
