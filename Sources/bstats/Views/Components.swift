@@ -48,26 +48,24 @@ struct UsageBar: View {
     var overflowColor: Color = Color(red: 0.95, green: 0.35, blue: 0.35)
     var height: CGFloat = 6
 
+    // Drawn in a Canvas rather than laid out with a GeometryReader: a
+    // GeometryReader re-runs its content whenever its position changes, which
+    // inside a ScrollView is every frame of scrolling (×18 bars on the CPU tab).
     var body: some View {
-        GeometryReader { geo in
-            let w = geo.size.width
-            let p = percent.isFinite ? max(percent, 0) : 0
+        let p = percent.isFinite ? max(percent, 0) : 0
+        let color = color, overflowColor = overflowColor, height = height
+        Canvas { ctx, size in
+            let w = size.width
             let scale = max(p, 100)
             let fillW = w * CGFloat(p / scale)
             let mark = w * CGFloat(100 / scale)
-            ZStack(alignment: .leading) {
-                Rectangle().fill(Color.secondary.opacity(0.15))
-                Rectangle().fill(color).frame(width: min(fillW, mark))
-                if p > 100 {
-                    Rectangle().fill(overflowColor)
-                        .frame(width: fillW - mark)
-                        .offset(x: mark)
-                    Rectangle().fill(Color.primary.opacity(0.8))
-                        .frame(width: 1.5)
-                        .offset(x: mark - 0.75)
-                }
+            ctx.clip(to: Path(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: height / 2))
+            ctx.fill(Path(CGRect(origin: .zero, size: size)), with: .color(.secondary.opacity(0.15)))
+            ctx.fill(Path(CGRect(x: 0, y: 0, width: min(fillW, mark), height: size.height)), with: .color(color))
+            if p > 100 {
+                ctx.fill(Path(CGRect(x: mark, y: 0, width: fillW - mark, height: size.height)), with: .color(overflowColor))
+                ctx.fill(Path(CGRect(x: mark - 0.75, y: 0, width: 1.5, height: size.height)), with: .color(.primary.opacity(0.8)))
             }
-            .clipShape(RoundedRectangle(cornerRadius: height / 2))
         }
         .frame(height: height)
     }
@@ -132,59 +130,42 @@ struct SparklineView: View {
                 .frame(width: labelWidth)
             }
 
-            // Chart area
-            GeometryReader { geo in
-                if data.count >= 2 {
-                    let (minVal, maxVal) = bounds
+            // Chart area — a Canvas, not a GeometryReader (see UsageBar)
+            if data.count >= 2 {
+                let (minVal, maxVal) = bounds
+                let data = data, color = color, background = settings.graphBackground.color
+                Canvas { ctx, size in
                     let range = maxVal - minVal
+                    let step = size.width / CGFloat(data.count - 1)
+                    func y(_ v: Double) -> CGFloat { size.height * (1 - CGFloat((v - minVal) / range)) }
 
-                    RoundedRectangle(cornerRadius: 4)
-                        .fill(settings.graphBackground.color)
+                    ctx.fill(Path(CGRect(origin: .zero, size: size)), with: .color(background))
 
-                    Path { path in
-                        for (index, value) in data.enumerated() {
-                            let x = geo.size.width * CGFloat(index) / CGFloat(data.count - 1)
-                            let y = geo.size.height * (1 - CGFloat((value - minVal) / range))
-
-                            if index == 0 {
-                                path.move(to: CGPoint(x: x, y: y))
-                            } else {
-                                path.addLine(to: CGPoint(x: x, y: y))
-                            }
-                        }
+                    var line = Path()
+                    for (i, v) in data.enumerated() {
+                        let pt = CGPoint(x: step * CGFloat(i), y: y(v))
+                        if i == 0 { line.move(to: pt) } else { line.addLine(to: pt) }
                     }
-                    .stroke(color, lineWidth: 1.5)
-
-                    // Filled area
-                    Path { path in
-                        path.move(to: CGPoint(x: 0, y: geo.size.height))
-                        for (index, value) in data.enumerated() {
-                            let x = geo.size.width * CGFloat(index) / CGFloat(data.count - 1)
-                            let y = geo.size.height * (1 - CGFloat((value - minVal) / range))
-                            path.addLine(to: CGPoint(x: x, y: y))
-                        }
-                        path.addLine(to: CGPoint(x: geo.size.width, y: geo.size.height))
-                        path.closeSubpath()
-                    }
-                    .fill(
-                        LinearGradient(
-                            colors: [color.opacity(0.3), color.opacity(0.05)],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                    )
-                } else {
-                    // Not enough data
-                    RoundedRectangle(cornerRadius: 4)
-                        .fill(settings.graphBackground.color)
-                        .overlay(
-                            Text("Collecting data...")
-                                .font(.callout)
-                                .foregroundColor(.secondary)
-                        )
+                    var area = line
+                    area.addLine(to: CGPoint(x: size.width, y: size.height))
+                    area.addLine(to: CGPoint(x: 0, y: size.height))
+                    area.closeSubpath()
+                    ctx.fill(area, with: .linearGradient(
+                        Gradient(colors: [color.opacity(0.3), color.opacity(0.05)]),
+                        startPoint: .zero, endPoint: CGPoint(x: 0, y: size.height)))
+                    ctx.stroke(line, with: .color(color), lineWidth: 1.5)
                 }
+                .clipShape(RoundedRectangle(cornerRadius: 4))
+            } else {
+                // Not enough data
+                RoundedRectangle(cornerRadius: 4)
+                    .fill(settings.graphBackground.color)
+                    .overlay(
+                        Text("Collecting data...")
+                            .font(.callout)
+                            .foregroundColor(.secondary)
+                    )
             }
-            .clipShape(RoundedRectangle(cornerRadius: 4))
         }
         .frame(height: height)
     }
@@ -483,5 +464,108 @@ struct ShowAllButton: View {
             }
             .buttonStyle(.plain)
         }
+    }
+}
+
+// MARK: - Process Row
+
+/// One read-only process row. Every input is display-ready (formatted text,
+/// resolved colors), so when a poll doesn't change what a row shows, the
+/// Equatable check (`.equatable()` at the call site) skips its body and text
+/// layout. Rows are not hit-tested, which keeps scrolling long lists cheap.
+struct ProcessRow: View, Equatable {
+    struct Column: Equatable {
+        var text: String
+        var width: CGFloat
+        var color: Color = .secondary
+    }
+
+    let name: String
+    let columns: [Column]
+
+    static let height: CGFloat = 16
+
+    // One Canvas per row instead of ~8 nested views (stack, icon, texts, frames,
+    // spacer). While scrolling, SwiftUI re-measures the scroll view's content on
+    // every frame, and that cost scales with the number of views; a Canvas is a
+    // single fixed-height leaf, and it only redraws when its inputs change.
+    var body: some View {
+        let icon = Image(nsImage: ProcessIconView.icon(for: name))
+        let name = name, columns = columns
+        Canvas { ctx, size in
+            let h = size.height
+            let midY = h / 2
+            ctx.draw(icon, in: CGRect(x: 4, y: (h - 16) / 2, width: 16, height: 16))
+
+            // Value columns, right-aligned, from the trailing edge
+            var x = size.width - 4
+            for column in columns.reversed() {
+                let text = ctx.resolve(Text(column.text).font(.callout.monospacedDigit()).foregroundColor(column.color))
+                ctx.draw(text, at: CGPoint(x: x, y: midY), anchor: .trailing)
+                x -= column.width + 6
+            }
+
+            // Name fills what's left, truncated with an ellipsis
+            let nameX: CGFloat = 4 + 16 + 6
+            ctx.draw(Self.truncated(name, width: x - nameX, in: ctx), at: CGPoint(x: nameX, y: midY), anchor: .leading)
+        }
+        .frame(height: Self.height)
+        .allowsHitTesting(false)
+        .accessibilityElement()
+        .accessibilityLabel(([name] + columns.map(\.text)).joined(separator: ", "))
+    }
+
+    private static func truncated(_ string: String, width: CGFloat, in ctx: GraphicsContext) -> GraphicsContext.ResolvedText {
+        func resolve(_ s: String) -> GraphicsContext.ResolvedText { ctx.resolve(Text(s).font(.callout)) }
+        let unbounded = CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        let full = resolve(string)
+        guard width > 0, full.measure(in: unbounded).width > width else { return full }
+        // Longest prefix that fits with "…" (binary search on characters)
+        let chars = Array(string)
+        var lo = 0, hi = chars.count
+        while lo < hi {
+            let mid = (lo + hi + 1) / 2
+            if resolve(String(chars[..<mid]) + "…").measure(in: unbounded).width <= width { lo = mid } else { hi = mid - 1 }
+        }
+        return resolve(String(chars[..<lo]) + "…")
+    }
+}
+
+/// Process rows. A plain VStack, not a LazyVStack: with up to 100 single-Canvas
+/// rows, eager layout is cheap, whereas a lazy stack re-places its rows on every
+/// scroll frame (measured: ~26% CPU scrolling vs ~17% eager, before the Canvas rows).
+struct ProcessRows<Item: Identifiable>: View {
+    let items: [Item]
+    let row: (Item) -> ProcessRow
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(items) { item in
+                row(item).equatable()
+            }
+        }
+    }
+}
+
+// MARK: - Cached Date Formatters
+
+/// DateFormatter is expensive to create (it loads locale and calendar data), and
+/// views were creating one per render. Formatting with a shared instance is
+/// thread-safe; the cache itself is lock-guarded.
+enum CachedDateFormatter {
+    private static var cache: [String: DateFormatter] = [:]
+    private static let lock = NSLock()
+
+    static func formatter(_ format: String) -> DateFormatter {
+        lock.lock(); defer { lock.unlock() }
+        if let f = cache[format] { return f }
+        let f = DateFormatter()
+        f.dateFormat = format
+        cache[format] = f
+        return f
+    }
+
+    static func string(_ date: Date, format: String) -> String {
+        formatter(format).string(from: date)
     }
 }

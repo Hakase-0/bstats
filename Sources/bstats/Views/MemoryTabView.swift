@@ -69,13 +69,8 @@ struct MemoryTabView: View {
                     }
                     .padding(.horizontal, 4)
 
-                    ForEach(snapshot.topMemoryProcesses.shown(expanded: showAllProcesses)) { proc in
-                        ProcessMemoryRow(
-                            process: proc,
-                            totalMemory: snapshot.memoryTotal
-                        )
-                        // Read-only rows: skip hit testing so scrolling over long lists stays cheap
-                        .allowsHitTesting(false)
+                    ProcessRows(items: snapshot.topMemoryProcesses.shown(expanded: showAllProcesses)) { proc in
+                        ProcessRow(name: proc.name, columns: [.init(text: formatBytes(proc.memory), width: 70)])
                     }
                     ShowAllButton(expanded: $showAllProcesses, total: snapshot.topMemoryProcesses.count,
                                   color: settings.theme.accent)
@@ -172,31 +167,4 @@ struct MemoryTabView: View {
         if pct > 80 { return settings.theme.warning }
         return .secondary
     }
-}
-
-// MARK: - Process Memory Row
-
-struct ProcessMemoryRow: View {
-    let process: ProcessMemoryInfo
-    let totalMemory: UInt64
-
-    var body: some View {
-        HStack(spacing: 6) {
-            ProcessIconView(processName: process.name, size: 16)
-
-            Text(process.name)
-                .font(.callout)
-                .lineLimit(1)
-                .truncationMode(.tail)
-
-            Spacer()
-
-            Text(formatBytes(process.memory))
-                .font(.callout.monospacedDigit())
-                .foregroundColor(.secondary)
-                .frame(width: 70, alignment: .trailing)
-        }
-        .padding(.horizontal, 4)
-    }
-
 }

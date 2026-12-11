@@ -46,6 +46,10 @@ class StatusBarController: NSObject, ObservableObject {
         if let button = statusItem.button {
             button.action = #selector(togglePopover(_:))
             button.target = self
+            button.setAccessibilityLabel("bstats")
+            menuBarView.frame = button.bounds
+            menuBarView.autoresizingMask = [.width, .height]
+            button.addSubview(menuBarView)
             updateStatusBar(snapshot: aggregator.menuBarSnapshot.value)
         }
 
@@ -91,8 +95,31 @@ class StatusBarController: NSObject, ObservableObject {
     /// menu bar, so skip the swap when nothing visible changed.
     private var lastRenderSignature: String?
 
+    /// Histories the menu bar graphs were last drawn from. Graphs advance every
+    /// ~3 s while the numbers keep the poll rate: with a sparkline shown, the
+    /// shifting history otherwise changes the pixels — and costs a menu bar
+    /// redraw — on every single poll.
+    private var graphSource: SystemSnapshot?
+    private var lastGraphRefresh: TimeInterval = 0
+    private static let graphRefreshInterval: TimeInterval = 2.9
+
     private func updateStatusBar(snapshot: SystemSnapshot) {
         guard let button = statusItem.button else { return }
+
+        var snapshot = snapshot
+        let now = ProcessInfo.processInfo.systemUptime
+        if let source = graphSource, settings.updateInterval < 2,
+           now - lastGraphRefresh < Self.graphRefreshInterval {
+            snapshot.cpuHistory = source.cpuHistory
+            snapshot.gpuHistory = source.gpuHistory
+            snapshot.memoryHistory = source.memoryHistory
+            snapshot.networkDownHistory = source.networkDownHistory
+            snapshot.networkUpHistory = source.networkUpHistory
+            snapshot.powerHistory = source.powerHistory
+        } else {
+            graphSource = snapshot
+            lastGraphRefresh = now
+        }
 
         let segments = buildSegments(snapshot: snapshot)
         let signature = renderSignature(segments)
@@ -106,10 +133,44 @@ class StatusBarController: NSObject, ObservableObject {
         if button.imagePosition != .imageLeading { button.imagePosition = .imageLeading }
 
         if segments.isEmpty {
-            button.image = NSImage(systemSymbolName: "gauge.with.dots.needle.33percent",
-                                   accessibilityDescription: "bstats")
+            menuBarView.image = nil
+            if statusItem.length != NSStatusItem.variableLength { statusItem.length = NSStatusItem.variableLength }
+            if button.image == nil {
+                button.image = NSImage(systemSymbolName: "gauge.with.dots.needle.33percent",
+                                       accessibilityDescription: "bstats")
+            }
         } else {
-            button.image = renderSegments(segments)
+            // Fixed length + a subview that's only marked for display. Swapping
+            // button.image invalidated the button's intrinsic size, so every update
+            // ran a layout pass in the status bar window; now the item is resized
+            // only when the rendered width actually changes.
+            if button.image != nil { button.image = nil }
+            let image = renderSegments(segments)
+            let length = ceil(image.size.width) + 2 * Self.itemPadding
+            if statusItem.length != length { statusItem.length = length }
+            menuBarView.image = image
+        }
+    }
+
+    /// Horizontal padding NSStatusBarButton adds around an image (measured: 8 pt).
+    private static let itemPadding: CGFloat = 8
+    private let menuBarView = StatusContentView()
+
+    /// Draws the rendered menu bar image. Clicks pass through to the button.
+    private final class StatusContentView: NSView {
+        var image: NSImage? { didSet { needsDisplay = true } }
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func draw(_ dirtyRect: NSRect) {
+            guard let image else { return }
+            var size = image.size
+            if size.height > bounds.height, size.height > 0 {  // scale down like the button did
+                size = NSSize(width: size.width * bounds.height / size.height, height: bounds.height)
+            }
+            let origin = NSPoint(x: ((bounds.width - size.width) / 2).rounded(),
+                                 y: ((bounds.height - size.height) / 2).rounded())
+            image.draw(in: NSRect(origin: origin, size: size))
         }
     }
 

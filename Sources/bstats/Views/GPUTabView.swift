@@ -127,33 +127,14 @@ struct GPUTabView: View {
                     }
                     .padding(.horizontal, 4)
 
-                    ForEach(snapshot.topGPUProcesses.shown(expanded: showAllProcesses)) { proc in
-                        HStack(spacing: 6) {
-                            ProcessIconView(processName: proc.name, size: 16)
-
-                            Text(proc.name)
-                                .font(.callout)
-                                .lineLimit(1)
-                                .truncationMode(.tail)
-
-                            Spacer()
-
+                    ProcessRows(items: snapshot.topGPUProcesses.shown(expanded: showAllProcesses)) { proc in
+                        ProcessRow(name: proc.name, columns: [
                             // GPU time is summed across parallel GPU queues, so a busy
                             // process can exceed 100%
-                            Text(proc.gpuUsage >= 0.1 ? proc.gpuUsage.processPercent : "–")
-                                .font(.callout.monospacedDigit())
-                                .foregroundColor(proc.gpuUsage > 50 ? settings.theme.danger : proc.gpuUsage > 10 ? settings.theme.accent : .secondary)
-                                .lineLimit(1)
-                                .frame(width: 66, alignment: .trailing)
-
-                            Text(formatBytes(proc.memoryFootprint))
-                                .font(.callout.monospacedDigit())
-                                .foregroundColor(.secondary)
-                                .frame(width: 60, alignment: .trailing)
-                        }
-                        .padding(.horizontal, 4)
-                        // Read-only rows: skip hit testing so scrolling over long lists stays cheap
-                        .allowsHitTesting(false)
+                            .init(text: proc.gpuUsage >= 0.1 ? proc.gpuUsage.processPercent : "–", width: 66,
+                                  color: proc.gpuUsage > 50 ? settings.theme.danger : proc.gpuUsage > 10 ? settings.theme.accent : .secondary),
+                            .init(text: formatBytes(proc.memoryFootprint), width: 60),
+                        ])
                     }
                     ShowAllButton(expanded: $showAllProcesses, total: snapshot.topGPUProcesses.count,
                                   color: settings.theme.accent)

@@ -282,6 +282,7 @@ class SettingsManager: ObservableObject {
                 self.objectWillChange.send()
             }
         }
+        rgbTimer?.tolerance = 0.02  // lets the 10 Hz ticks coalesce with other wakeups
     }
 
     /// Returns secondary color or accent if secondary colors are disabled.
@@ -432,14 +433,10 @@ class SettingsManager: ObservableObject {
     @AppStorage("gpuThreshold") var gpuThreshold: Double = 90.0
 
     var timeFormatter: DateFormatter {
-        let f = DateFormatter()
         switch timeFormat {
-        case .twelveHour:
-            f.dateFormat = "h:mm:ss a"
-        case .twentyFourHour:
-            f.dateFormat = "HH:mm:ss"
+        case .twelveHour: return CachedDateFormatter.formatter("h:mm:ss a")
+        case .twentyFourHour: return CachedDateFormatter.formatter("HH:mm:ss")
         }
-        return f
     }
 
     var menuBarFont: NSFont {

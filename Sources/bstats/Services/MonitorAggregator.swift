@@ -1,4 +1,5 @@
 import Foundation
+import AppKit
 import Combine
 import IOKit.ps
 
@@ -43,8 +44,8 @@ class MonitorAggregator: ObservableObject {
         .chipTemps: 2,      // CPU/GPU temps only — feeds the temperature graphs
         .bluetooth: 10,     // Bluetooth tab only
         .mlx: 10,           // process command-line scan
-        .cpuFreq: 10,       // subprocess + 0.3 s sample
-        .gpuSample: 6,      // subprocess + 0.5 s sample
+        .cpuFreq: 5,        // in-process IOReport delta, CPU tab only
+        .gpuSample: 6,      // in-process IOReport delta (GPU residency + component power)
         .nettop: 4,         // subprocess, Network tab only
         .gpuProcesses: 4,   // IORegistry walk, GPU tab only
         .processes: 2,      // full PID scan, CPU/Memory tabs only
@@ -75,7 +76,11 @@ class MonitorAggregator: ObservableObject {
     private var activeTab: PopoverTab = .overview
 
     func setActiveTab(_ tab: PopoverTab) {
-        pollQueue.async { self.activeTab = tab }
+        pollQueue.async {
+            guard self.activeTab != tab else { return }
+            self.activeTab = tab
+            self.startBackgroundWork()  // e.g. the process list starts loading at once
+        }
     }
 
     /// Whether a GPU widget is in the menu bar (then GPU % must be sampled even when hidden)
@@ -115,28 +120,126 @@ class MonitorAggregator: ObservableObject {
     private var cachedAppCPUWatts: Double = 0
 
     func startPolling(interval: TimeInterval) {
-        pollInterval = interval
-
-        // Warmup read so CPU/network deltas have a baseline
-        _ = system.readCPU()
-        _ = network.read()
-
         observePowerSourceChanges()
+        observeActivity()
 
-        scheduleTimer(interval: interval, firstFire: isPopoverVisible ? 0.05 : 1.0)
+        pollQueue.async {
+            if !self.hasStarted {
+                // Warmup reads so CPU/network deltas have a baseline — on the queues
+                // that own those monitors (poll → CPU, background → network)
+                self.hasStarted = true
+                _ = self.system.readCPU()
+                self.bgQueue.async { _ = self.network.read() }
+            }
+            // Interval change: re-arm at the new rate without resetting any baseline
+            self.pollInterval = interval
+            self.reschedule(force: true)
+        }
     }
 
-    private func scheduleTimer(interval: TimeInterval, firstFire: TimeInterval) {
-        NSLog("[bstats] poll interval %.1fs", interval)
+    private var hasStarted = false
+    /// systemUptime of the last poll — keeps the timer's phase when it's re-armed,
+    /// so polls stay evenly spaced (rates are deltas over the time between polls).
+    private var lastPollUptime: TimeInterval = 0
+
+    // MARK: - Activity-aware scheduling
+    //
+    // All of this state lives on pollQueue.
+    //  - Paused while nobody can see the output: displays asleep, screen locked,
+    //    or this login session switched out (fast user switching).
+    //  - Popover closed: the poll handler runs at background QoS (E-cores only on
+    //    Apple Silicon) with wide timer leeway so wakeups coalesce with other work.
+    //  - Popover closed and Low Power Mode / serious thermal pressure / no input for
+    //    a minute: at least 3 s between polls.
+
+    private var popoverVisibleForPolling = false
+    private var displaysAsleep = false
+    private var screenLocked = false
+    private var sessionInactive = false
+    private var isPaused: Bool { displaysAsleep || screenLocked || sessionInactive }
+    private var timerConfig: (interval: TimeInterval, background: Bool)?
+    private var activityObservers: [(NotificationCenter, NSObjectProtocol)] = []
+
+    private static let anyInputEvent = CGEventType(rawValue: ~0)!
+
+    private func desiredInterval() -> TimeInterval {
+        guard !popoverVisibleForPolling else { return pollInterval }
+        let info = ProcessInfo.processInfo
+        let constrained = info.isLowPowerModeEnabled
+            || info.thermalState == .serious || info.thermalState == .critical
+            || CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: Self.anyInputEvent) > 60
+        return constrained ? max(pollInterval, 3) : pollInterval
+    }
+
+    /// Re-arm the timer if pause state, interval or QoS should change. Cheap no-op
+    /// otherwise, so poll() calls it every tick to follow idle / power changes.
+    /// Never fires early: the next poll is one interval after the previous one, so
+    /// no rate is ever measured over a sliver of time (a 50 ms window right as the
+    /// popover opened read the opening's own CPU burst as a spike).
+    private func reschedule(force: Bool = false) {
+        if isPaused {
+            if timer != nil {
+                timer?.cancel()
+                timer = nil
+                timerConfig = nil
+                NSLog("[bstats] polling paused (display asleep / locked / inactive session)")
+            }
+            return
+        }
+        let config = (interval: desiredInterval(), background: !popoverVisibleForPolling)
+        let resuming = timer == nil
+        if !resuming, !force, let current = timerConfig,
+           current.interval == config.interval, current.background == config.background { return }
+        let firstFire: TimeInterval
+        if resuming {
+            // Fresh CPU baseline instead of averaging over the pause; first poll a
+            // full interval later
+            _ = system.readCPU()
+            firstFire = config.interval
+        } else {
+            let sinceLast = ProcessInfo.processInfo.systemUptime - lastPollUptime
+            firstFire = max(config.interval - sinceLast, 0.1)
+        }
+        scheduleTimer(interval: config.interval, background: config.background, firstFire: firstFire)
+        timerConfig = config
+    }
+
+    private func scheduleTimer(interval: TimeInterval, background: Bool, firstFire: TimeInterval) {
+        NSLog("[bstats] poll interval %.1fs%@", interval, background ? " (background)" : "")
         timer?.cancel()
         let source = DispatchSource.makeTimerSource(queue: pollQueue)
-        // Small leeway lets macOS coalesce wakeups without visibly lagging the menu bar
-        source.schedule(deadline: .now() + firstFire, repeating: interval, leeway: .milliseconds(100))
-        source.setEventHandler { [weak self] in
+        // Leeway lets macOS coalesce our wakeups with other processes' timers. Apple
+        // suggests >= 10% of the interval; wider while only the menu bar is showing.
+        let leeway = Int(interval * (background ? 0.25 : 0.1) * 1000)
+        source.schedule(deadline: .now() + firstFire, repeating: interval, leeway: .milliseconds(leeway))
+        source.setEventHandler(qos: background ? .background : .unspecified,
+                               flags: background ? .enforceQoS : []) { [weak self] in
             self?.poll()
         }
         source.resume()
         timer = source
+    }
+
+    private func observeActivity() {
+        guard activityObservers.isEmpty else { return }
+        func observe(_ center: NotificationCenter, _ name: String, _ change: @escaping (MonitorAggregator) -> Void) {
+            let token = center.addObserver(forName: Notification.Name(name), object: nil, queue: nil) { [weak self] _ in
+                guard let self else { return }
+                self.pollQueue.async { change(self); self.reschedule() }
+            }
+            activityObservers.append((center, token))
+        }
+        // NSWorkspace notifications are only posted on the workspace's own center
+        let ws = NSWorkspace.shared.notificationCenter
+        observe(ws, NSWorkspace.screensDidSleepNotification.rawValue) { $0.displaysAsleep = true }
+        observe(ws, NSWorkspace.screensDidWakeNotification.rawValue) { $0.displaysAsleep = false }
+        observe(ws, NSWorkspace.sessionDidResignActiveNotification.rawValue) { $0.sessionInactive = true }
+        observe(ws, NSWorkspace.sessionDidBecomeActiveNotification.rawValue) { $0.sessionInactive = false }
+        // Lock/unlock: undocumented but long-standing distributed notifications.
+        // Best effort — if they ever stop arriving, display sleep still pauses us.
+        let dist = DistributedNotificationCenter.default()
+        observe(dist, "com.apple.screenIsLocked") { $0.screenLocked = true }
+        observe(dist, "com.apple.screenIsUnlocked") { $0.screenLocked = false }
     }
 
     // MARK: - Power source notifications
@@ -153,10 +256,7 @@ class MonitorAggregator: ObservableObject {
         guard let source = IOPSNotificationCreateRunLoopSource({ ctx in
             guard let ctx else { return }
             let me = Unmanaged<MonitorAggregator>.fromOpaque(ctx).takeUnretainedValue()
-            me.pollQueue.async {
-                me.batteryDirty = true
-                me.poll()
-            }
+            me.pollQueue.async { me.publishBatteryChange() }
         }, context)?.takeRetainedValue() else { return }
         CFRunLoopAddSource(CFRunLoopGetMain(), source, .defaultMode)
         powerSourceRunLoopSource = source
@@ -169,15 +269,27 @@ class MonitorAggregator: ObservableObject {
             // Catch the popover up immediately with the newest data
             if visible { self.latestSnapshot = self.menuBarSnapshot.value }
         }
+        pollQueue.async {
+            guard self.popoverVisibleForPolling != visible else { return }
+            self.popoverVisibleForPolling = visible
+            // Opening: full rate at utility QoS (same timer phase). Start the tab's
+            // background work now so its data is ready by the next poll.
+            self.reschedule()
+            if visible { self.startBackgroundWork() }
+        }
     }
 
     func stopPolling() {
-        timer?.cancel()
-        timer = nil
+        pollQueue.async {
+            self.timer?.cancel()
+            self.timer = nil
+            self.timerConfig = nil
+        }
     }
 
     private func poll() {
-        let popoverVisible = isPopoverVisible
+        lastPollUptime = ProcessInfo.processInfo.systemUptime
+        let popoverVisible = popoverVisibleForPolling
         let tab = activeTab
         var snapshot = SystemSnapshot()
 
@@ -214,7 +326,7 @@ class MonitorAggregator: ObservableObject {
         snapshot.topMemoryProcesses = cachedTopMem
         snapshot.perCoreFreqPct = system.readPerCoreFrequencies()
 
-        // CPU frequency: EXPENSIVE (spawns subprocess + 0.3s sample) — CPU tab only
+        // CPU frequency: in-process IOReport delta — CPU tab only
         if popoverVisible, tab == .cpu, due(.cpuFreq) {
             system.startFrequencySample()
         }
@@ -230,9 +342,9 @@ class MonitorAggregator: ObservableObject {
         snapshot.displayFPS = gpuInfo.displayFPS
         snapshot.topGPUProcesses = gpuInfo.topProcesses
 
-        // GPU IOReport sampling: EXPENSIVE (spawns subprocess + 0.5s sample)
+        // GPU IOReport sampling (in-process; averaged since the previous sample)
         let gpuOnScreen = popoverVisible ? (tab == .overview || tab == .gpu || tab == .power) : menuBarShowsGPU
-        // The sampler subprocess is only needed for utilization when the driver
+        // The sampler is only needed for utilization when the driver
         // doesn't report it live; otherwise just for the Power tab's GPU watts.
         let needSampler = gpu.hasLiveUtilization ? (popoverVisible && tab == .power) : gpuOnScreen
         if needSampler, due(.gpuSample) {
@@ -261,15 +373,7 @@ class MonitorAggregator: ObservableObject {
         snapshot.ssdTemperature = cachedThermal.ssdTemp
         snapshot.fanSpeeds = cachedThermal.fans
         snapshot.thermalPressure = cachedThermal.pressure
-        snapshot.batteryLevel = cachedBattery.level
-        snapshot.isCharging = cachedBattery.isCharging
-        snapshot.isPluggedIn = cachedBattery.isPluggedIn
-        snapshot.isFullyCharged = cachedBattery.isFullyCharged
-        snapshot.cycleCount = cachedBattery.cycleCount
-        snapshot.batteryHealth = cachedBattery.health
-        snapshot.timeRemaining = cachedBattery.timeRemaining
-        snapshot.timeToCharge = cachedBattery.timeToCharge
-        snapshot.wattage = cachedBattery.wattage
+        applyBattery(to: &snapshot)
 
         // MLX: scans processes — only shown in the popover (Overview badge + MLX tab)
         if popoverVisible, tab == .overview || tab == .mlx, due(.mlx) {
@@ -339,21 +443,66 @@ class MonitorAggregator: ObservableObject {
         snapshot.powerHistory = powerHistory
         snapshot.timestamp = Date()
 
+        publish(snapshot)
+
+        // Follow idle / Low Power Mode / thermal changes (no-op when unchanged)
+        reschedule()
+
+        startBackgroundWork()
+    }
+
+    /// Last published snapshot (pollQueue) — lets a battery event update just the
+    /// battery fields without a full poll.
+    private var lastSnapshot: SystemSnapshot?
+
+    private func publish(_ snapshot: SystemSnapshot) {
+        lastSnapshot = snapshot
         // Publish every poll — the status bar skips redraws when nothing visible changed
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             self.menuBarSnapshot.send(snapshot)
             if self.isPopoverVisible { self.latestSnapshot = snapshot }
         }
+    }
 
-        // ── Kick off slow background work for next poll ──
+    private func applyBattery(to snapshot: inout SystemSnapshot) {
+        snapshot.batteryLevel = cachedBattery.level
+        snapshot.isCharging = cachedBattery.isCharging
+        snapshot.isPluggedIn = cachedBattery.isPluggedIn
+        snapshot.isFullyCharged = cachedBattery.isFullyCharged
+        snapshot.cycleCount = cachedBattery.cycleCount
+        snapshot.batteryHealth = cachedBattery.health
+        snapshot.timeRemaining = cachedBattery.timeRemaining
+        snapshot.timeToCharge = cachedBattery.timeToCharge
+        snapshot.wattage = cachedBattery.wattage
+    }
+
+    /// AC connected/disconnected or charging state changed: show it at once by
+    /// republishing the last snapshot with fresh battery fields. (A full poll here
+    /// measured CPU/network rates over however little time had passed since the
+    /// last poll, and added an extra history point.)
+    private func publishBatteryChange() {
+        cachedBattery = battery.read()
+        batteryDirty = false
+        guard var snapshot = lastSnapshot else { return }
+        applyBattery(to: &snapshot)
+        publish(snapshot)
+    }
+
+    /// Kick off the slow, tab-specific work (each job on its own cadence). Runs
+    /// after every poll, and right away when the popover opens or the tab changes
+    /// so the new tab's data is ready by the next poll. Measures no system-wide
+    /// rates itself, so calling it early can't produce a spike.
+    private func startBackgroundWork() {
+        let popoverVisible = popoverVisibleForPolling
+        let tab = activeTab
         // Decide here (on pollQueue, which owns the throttle state), run on bgQueue.
         let runProcesses = popoverVisible && (tab == .cpu || tab == .memory) && due(.processes)
         let runNettop = popoverVisible && tab == .network && due(.nettop)
         let runBluetooth = popoverVisible && tab == .bluetooth
             && (cachedBluetooth.isEmpty || due(.bluetooth))
         let runPowerApps = popoverVisible && tab == .power && due(.powerApps)
-        let gpuWatts = comp.gpu
+        let gpuWatts = gpu.componentPower.gpu
 
         bgQueue.async { [weak self] in
             guard let self else { return }
@@ -361,8 +510,9 @@ class MonitorAggregator: ObservableObject {
             // Process lists are only shown on the CPU / Memory tabs
             let procs = runProcesses ? self.system.readTopProcesses() : nil
 
-            // Interface byte counters are cheap (getifaddrs) — every poll, so the
-            // menu bar network rate stays live. nettop (subprocess) only on Network tab.
+            // Interface byte counters are cheap — every poll, so the menu bar network
+            // rate stays live (an early call reuses the last rate; see NetworkMonitor).
+            // nettop (subprocess) only on the Network tab.
             let netInfo = self.network.read(includeProcesses: runNettop)
 
             // Bluetooth: Bluetooth tab only (it isn't shown anywhere else)
@@ -372,7 +522,6 @@ class MonitorAggregator: ObservableObject {
             let appPower = runPowerApps ? self.power.readApps(gpuWatts: gpuWatts) : nil
 
             // Write back on pollQueue — poll() reads these caches there
-            // (previously written on main: a data race).
             self.pollQueue.async {
                 if let procs { self.cachedTopCPU = procs.cpu; self.cachedTopMem = procs.memory }
                 self.cachedNet = netInfo

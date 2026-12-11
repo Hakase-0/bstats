@@ -17,6 +17,11 @@ struct ThermalInfo {
 class ThermalMonitor {
     private var connection: io_connect_t = 0
     private var isConnected = false
+    /// Key → type/size from getKeyInfo. Static per machine, so each read after the
+    /// first is a single SMC call instead of two. Guarded by keyInfoLock (the poll
+    /// queue and the fan controller both read through this monitor).
+    private var keyInfoCache: [UInt32: SMCKeyInfoStruct] = [:]
+    private let keyInfoLock = NSLock()
 
     init() {
         openConnection()
@@ -62,23 +67,33 @@ class ThermalMonitor {
         guard isConnected else { return nil }
         let keyCode = fourCC(key)
 
-        // Step 1: getKeyInfo
         var input = SMCParamStruct()
         var output = SMCParamStruct()
         input.key = keyCode
-        input.data8 = kSMCGetKeyInfo
-
         let inSize = MemoryLayout<SMCParamStruct>.size
         var outSize = MemoryLayout<SMCParamStruct>.size
 
-        guard IOConnectCallStructMethod(connection, kSMCHandleYMCCommand,
-                                        &input, inSize, &output, &outSize) == KERN_SUCCESS,
-              output.result == 0 else {
-            return nil
+        // Step 1: getKeyInfo (cached after the first successful lookup)
+        keyInfoLock.lock()
+        let cachedInfo = keyInfoCache[keyCode]
+        keyInfoLock.unlock()
+        let keyInfo: SMCKeyInfoStruct
+        if let cachedInfo {
+            keyInfo = cachedInfo
+        } else {
+            input.data8 = kSMCGetKeyInfo
+            guard IOConnectCallStructMethod(connection, kSMCHandleYMCCommand,
+                                            &input, inSize, &output, &outSize) == KERN_SUCCESS,
+                  output.result == 0 else {
+                return nil
+            }
+            keyInfo = output.keyInfo
+            keyInfoLock.lock()
+            keyInfoCache[keyCode] = keyInfo
+            keyInfoLock.unlock()
         }
 
         // Step 2: readKey with keyInfo from step 1
-        let keyInfo = output.keyInfo
         input.keyInfo = keyInfo
         input.data8 = kSMCReadKey
 

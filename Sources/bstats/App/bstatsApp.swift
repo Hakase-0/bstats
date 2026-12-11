@@ -1,6 +1,7 @@
 import SwiftUI
 import ServiceManagement
 import Combine
+import ObjectiveC
 
 @main
 struct BStatsApp: App {
@@ -14,6 +15,24 @@ struct BStatsApp: App {
 }
 
 class AppDelegate: NSObject, NSApplicationDelegate {
+    /// macOS 26+ workaround. Every layout pass in a status bar window schedules a
+    /// full-screen tiling-constraint sync (`_refreshTilingConstraints:`), which
+    /// WindowServer rejects ("_CGXPackagesSetWindowConstraints: Invalid window")
+    /// because status bar windows have no regular server-side window. The gate
+    /// is always true for an inactive app, so each menu bar redraw cost a wasted
+    /// WindowServer round trip (~14/s measured). Status bar windows can never be
+    /// tiled, so turn the gate off for NSStatusBarWindow only. Private API.
+    /// Same approach as exelban/stats#3395.
+    static func suppressStatusBarTilingConstraintUpdates() {
+        guard #available(macOS 26.0, *) else { return }
+        let selector = NSSelectorFromString("_needsTilingConstraintUpdate")
+        guard let cls = NSClassFromString("NSStatusBarWindow"),
+              let method = class_getInstanceMethod(cls, selector) else { return }
+        let never: @convention(block) (AnyObject) -> Bool = { _ in false }
+        // class_addMethod overrides on the subclass only; NSWindow keeps its implementation
+        class_addMethod(cls, selector, imp_implementationWithBlock(never), method_getTypeEncoding(method))
+    }
+
     var statusBarController: StatusBarController?
     let systemMonitor = SystemMonitor()
     let gpuMonitor = GPUMonitor()
@@ -31,6 +50,14 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Hide dock icon — menu bar only
         NSApp.setActivationPolicy(.accessory)
+        Self.suppressStatusBarTilingConstraintUpdates()
+        // Older versions compiled IOReport helpers into /tmp and ran whatever was
+        // at those paths. Sampling is in-process now; remove our leftovers.
+        DispatchQueue.global(qos: .background).async {
+            for name in ["bstats_cpufreq_helper", "bstats_gpu_helper", "bstats_gpu_helper_v2"] {
+                for path in ["/tmp/\(name)", "/tmp/\(name).swift"] { try? FileManager.default.removeItem(atPath: path) }
+            }
+        }
 
         // Register URL scheme handler for bstats://activate?session_id=xxx
         NSAppleEventManager.shared().setEventHandler(

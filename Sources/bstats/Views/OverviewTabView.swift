@@ -371,8 +371,7 @@ struct OverviewTabView: View {
                                        value: settings.formatTemp(w.dewPoint)))
         }
         if settings.showSunriseSunset, let rise = w.sunrise, let set = w.sunset {
-            let fmt = DateFormatter()
-            fmt.dateFormat = "H:mm"
+            let fmt = CachedDateFormatter.formatter("H:mm")
             extras.append(WeatherExtra(label: "sun", icon: "sunrise",
                                        value: "\(fmt.string(from: rise))–\(fmt.string(from: set))"))
         }

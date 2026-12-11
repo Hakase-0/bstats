@@ -10,7 +10,9 @@ struct NetworkInfo {
 }
 
 class NetworkMonitor {
-    private var previousCounters: [String: (bytesIn: UInt32, bytesOut: UInt32)] = [:]
+    private var previousCounters: [String: (bytesIn: UInt64, bytesOut: UInt64)] = [:]
+    private var lastRates: (down: Double, up: Double) = (0, 0)
+    private var lastInterface = ""
     private var previousTimestamp: Date?
     private var previousProcessBytes: [String: (bytesIn: Double, bytesOut: Double)] = [:]
     private var previousProcessTimestamp: Date?
@@ -21,31 +23,40 @@ class NetworkMonitor {
     /// - Parameter includeProcesses: spawn `nettop` for per-app rates (expensive —
     ///   only when the Network tab is on screen). Otherwise returns the last cached list.
     func read(includeProcesses: Bool = false) -> NetworkInfo {
-        let (counters, iface) = readNetworkBytes()
         let now = Date()
-
         let elapsed = previousTimestamp.map { now.timeIntervalSince($0) } ?? 0
 
         var downRate: Double = 0
         var upRate: Double = 0
 
-        if elapsed > 0 {
-            // Delta per interface. The kernel counters are 32-bit and wrap at 4 GiB,
-            // and interfaces come and go (VPN tunnels, Wi‑Fi changes). Summing first
-            // and subtracting totals turned either event into a ~1.8e19 B/s spike.
-            var down: UInt64 = 0
-            var up: UInt64 = 0
-            for (name, cur) in counters {
-                guard let prev = previousCounters[name] else { continue }  // new interface: baseline only
-                down += UInt64(cur.bytesIn &- prev.bytesIn)    // wrapping subtraction handles counter wrap
-                up += UInt64(cur.bytesOut &- prev.bytesOut)
+        if previousTimestamp != nil, elapsed < SystemMonitor.minRateWindow {
+            // Too soon after the last read for a meaningful rate: reuse it and keep
+            // the baseline (see SystemMonitor.minRateWindow)
+            downRate = lastRates.down
+            upRate = lastRates.up
+        } else {
+            let (counters, iface) = readNetworkBytes()
+            lastInterface = iface
+            if elapsed > 0 {
+                // Delta per interface. Interfaces come and go (VPN tunnels, Wi‑Fi
+                // changes) and a recreated one restarts its counters; summing first
+                // and subtracting totals turned that into a ~1.8e19 B/s spike.
+                var down: UInt64 = 0
+                var up: UInt64 = 0
+                for (name, cur) in counters {
+                    guard let prev = previousCounters[name] else { continue }  // new interface: baseline only
+                    // A counter that went backwards was reset: skip it for this interval
+                    if cur.bytesIn >= prev.bytesIn { down += cur.bytesIn - prev.bytesIn }
+                    if cur.bytesOut >= prev.bytesOut { up += cur.bytesOut - prev.bytesOut }
+                }
+                downRate = Double(down) / elapsed
+                upRate = Double(up) / elapsed
             }
-            downRate = Double(down) / elapsed
-            upRate = Double(up) / elapsed
+            previousCounters = counters
+            previousTimestamp = now
+            lastRates = (downRate, upRate)
         }
-
-        previousCounters = counters
-        previousTimestamp = now
+        let iface = lastInterface
 
         if includeProcesses {
             var procElapsed = previousProcessTimestamp.map { now.timeIntervalSince($0) } ?? 0
@@ -199,9 +210,22 @@ class NetworkMonitor {
         return addresses
     }
 
-    /// Read total bytes in/out from all active network interfaces using sysctl
-    private func readNetworkBytes() -> (counters: [String: (bytesIn: UInt32, bytesOut: UInt32)], interface: String) {
-        var counters: [String: (bytesIn: UInt32, bytesOut: UInt32)] = [:]
+    /// Exact 64-bit byte counters for one interface (sysctl IFMIB_IFDATA). The
+    /// if_data that getifaddrs returns is 32-bit and, on recent macOS, rounded
+    /// down to 1 KiB.
+    private func interfaceCounters(_ name: String) -> (bytesIn: UInt64, bytesOut: UInt64)? {
+        let index = if_nametoindex(name)
+        guard index > 0 else { return nil }
+        var mib: [Int32] = [CTL_NET, PF_LINK, NETLINK_GENERIC, IFMIB_IFDATA, Int32(index), IFDATA_GENERAL]
+        var data = ifmibdata()
+        var size = MemoryLayout<ifmibdata>.size
+        guard sysctl(&mib, UInt32(mib.count), &data, &size, nil, 0) == 0 else { return nil }
+        return (data.ifmd_data.ifi_ibytes, data.ifmd_data.ifi_obytes)
+    }
+
+    /// Per-interface byte counters for the interfaces we count, plus the active one.
+    private func readNetworkBytes() -> (counters: [String: (bytesIn: UInt64, bytesOut: UInt64)], interface: String) {
+        var counters: [String: (bytesIn: UInt64, bytesOut: UInt64)] = [:]
         var activeInterface = "en0"
 
         // Use getifaddrs to read per-interface statistics
@@ -219,12 +243,10 @@ class NetworkMonitor {
             // carry the if_data counters — one per interface.
             if name.hasPrefix("en") || name.hasPrefix("utun") || name.hasPrefix("pdp_ip"),
                let addr = ptr.pointee.ifa_addr, addr.pointee.sa_family == UInt8(AF_LINK) {
-                if let data = ptr.pointee.ifa_data {
-                    let networkData = data.assumingMemoryBound(to: if_data.self)
-                    counters[name] = (networkData.pointee.ifi_ibytes, networkData.pointee.ifi_obytes)
-
+                if let c = interfaceCounters(name) {
+                    counters[name] = c
                     // Track the busiest interface as "active"
-                    if networkData.pointee.ifi_ibytes > 0 && name.hasPrefix("en") {
+                    if c.bytesIn > 0 && name.hasPrefix("en") {
                         activeInterface = name
                     }
                 }

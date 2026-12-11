@@ -10,7 +10,7 @@ struct PrivacyTabView: View {
     @State private var selectedCategory: PrivacyCategory = .overview
 
     private let monitor = PrivacyMonitor()
-    private let refreshTimer = Timer.publish(every: 5, on: .main, in: .common).autoconnect()
+    private let refreshTimer = Timer.publish(every: 5, tolerance: 0.5, on: .main, in: .common).autoconnect()
 
     enum PrivacyCategory: String, CaseIterable {
         case overview = "Overview"

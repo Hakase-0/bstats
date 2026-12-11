@@ -82,7 +82,7 @@ struct SettingsView: View {
         .frame(width: 620, height: 620)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             Text("bstats v\(AppInfo.version)")
-                .font(.system(size: 10, design: .monospaced))
+                .font(.system(size: 11, design: .monospaced))
                 .foregroundColor(.secondary.opacity(0.6))
                 .frame(maxWidth: .infinity, minHeight: 20)
                 .padding(.vertical, 6)

@@ -53,7 +53,10 @@ enum PopoverTab: String, CaseIterable, Codable, Identifiable {
 }
 
 struct MainPopoverView: View {
-    @ObservedObject var aggregator: MonitorAggregator
+    /// Not observed here: only PopoverTabContent re-renders on each poll, so the
+    /// tab bar, footer and chrome stay untouched while data streams in.
+    let aggregator: MonitorAggregator
+    @State private var popoverVisible = false
     @ObservedObject var weatherService: WeatherService
     @EnvironmentObject var settings: SettingsManager
     @State private var selectedTab: PopoverTab = .overview
@@ -77,52 +80,7 @@ struct MainPopoverView: View {
             tabBar
             Divider()
 
-            ScrollView {
-                // FanControlView and PrivacyTabView use @ObservedObject with singletons.
-                // Destroying/recreating them on every tab switch causes crashes because
-                // the ObservableObject publisher can fire during view teardown.
-                // Solution: keep them alive via ZStack+opacity instead of switch.
-                ZStack {
-                    // Lightweight tabs — safe to recreate on every switch
-                    switch selectedTab {
-                    case .overview:
-                        OverviewTabView(snapshot: aggregator.latestSnapshot)
-                    case .cpu:
-                        CPUTabView(snapshot: aggregator.latestSnapshot)
-                    case .memory:
-                        MemoryTabView(snapshot: aggregator.latestSnapshot)
-                    case .gpu:
-                        GPUTabView(snapshot: aggregator.latestSnapshot)
-                    case .power:
-                        PowerTabView(snapshot: aggregator.latestSnapshot)
-                    case .network:
-                        NetworkTabView(snapshot: aggregator.latestSnapshot)
-                    case .mlx:
-                        MLXTabView(snapshot: aggregator.latestSnapshot)
-                    case .bluetooth:
-                        BluetoothTabView(snapshot: aggregator.latestSnapshot)
-                    case .weather:
-                        WeatherTabView()
-                    case .fanControl:
-                        EmptyView() // handled below
-                    case .privacy:
-                        EmptyView() // handled below
-                    }
-
-                    // Heavy singleton-backed tabs — kept alive to prevent crashes
-                    // Live data only while visible — it stays mounted (see above) and would
-                    // otherwise re-render every poll behind the current tab
-                    FanControlView(fanHistories: selectedTab == .fanControl ? aggregator.latestSnapshot.fanHistories : [])
-                        .opacity(selectedTab == .fanControl ? 1 : 0)
-                        .allowsHitTesting(selectedTab == .fanControl)
-                        .frame(maxHeight: selectedTab == .fanControl ? .infinity : 0)
-
-                    PrivacyTabView(isActive: selectedTab == .privacy && aggregator.isPopoverVisible)
-                        .opacity(selectedTab == .privacy ? 1 : 0)
-                        .allowsHitTesting(selectedTab == .privacy)
-                        .frame(maxHeight: selectedTab == .privacy ? .infinity : 0)
-                }
-            }
+            PopoverTabContent(aggregator: aggregator, selectedTab: selectedTab, popoverVisible: popoverVisible)
 
             Divider()
             footerView
@@ -137,6 +95,7 @@ struct MainPopoverView: View {
                 .stroke(settings.theme.accent.opacity(0.25), lineWidth: 1.5)
         )
         .clipShape(RoundedRectangle(cornerRadius: 10))
+        .onReceive(aggregator.$isPopoverVisible.removeDuplicates()) { popoverVisible = $0 }
         .onReceive(NotificationCenter.default.publisher(for: .selectPopoverTab)) { note in
             if let raw = note.object as? String, let tab = PopoverTab(rawValue: raw),
                visibleTabs.contains(tab) {
@@ -146,9 +105,9 @@ struct MainPopoverView: View {
         .onChange(of: selectedTab, initial: true) { _, tab in
             // Let the aggregator skip work for tabs that aren't on screen
             aggregator.setActiveTab(tab)
-            FanController.shared.isDisplayActive = tab == .fanControl && aggregator.isPopoverVisible
+            FanController.shared.isDisplayActive = tab == .fanControl && popoverVisible
         }
-        .onChange(of: aggregator.isPopoverVisible) { _, visible in
+        .onChange(of: popoverVisible) { _, visible in
             FanController.shared.isDisplayActive = selectedTab == .fanControl && visible
         }
         .onChange(of: settings.visibleTabsJSON) { _, _ in
@@ -203,45 +162,64 @@ struct MainPopoverView: View {
 
     private var footerView: some View {
         HStack(spacing: 8) {
-            Button {
+            FooterButton(icon: "gearshape", help: "Settings", accent: settings.theme.accent) {
                 NotificationCenter.default.post(name: .openSettings, object: nil)
-            } label: {
-                Image(systemName: "gear")
-                    .font(.system(size: 13))
-                    .foregroundColor(.secondary)
-                    .frame(width: 20, height: 20)
-                    .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
-            .help("Settings")
 
             Spacer()
 
             Text("bstats v\(appVersion)")
-                .font(.system(size: 10, design: .monospaced))
+                .font(.system(size: 11, design: .monospaced))
                 .foregroundColor(.secondary.opacity(0.6))
                 .frame(height: 20)
 
             Spacer()
 
-            Button {
+            FooterButton(icon: "power", help: "Quit bstats", accent: settings.theme.accent) {
                 NSApp.terminate(nil)
-            } label: {
-                Image(systemName: "power")
-                    .font(.system(size: 12))
-                    .foregroundColor(.secondary)
-                    .frame(width: 20, height: 20)
-                    .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
-            .help("Quit bstats")
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 7)  // clear of the 7 pt resize strips
         .padding(.vertical, 6)
     }
 
     private var timeFormatter: DateFormatter {
         settings.timeFormatter
+    }
+}
+
+// MARK: - Footer Button with Hover
+
+/// Icon button in the popover footer (settings, quit). Highlights on hover.
+private struct FooterButton: View {
+    let icon: String
+    let help: String
+    let accent: Color
+    let action: () -> Void
+
+    @State private var hovering = false
+
+    var body: some View {
+        Button {
+            // The popover can close under the pointer, in which case no hover-exit
+            // arrives and the highlight would still be on the next time it opens
+            hovering = false
+            action()
+        } label: {
+            Image(systemName: icon)
+                .font(.system(size: 12))
+                .foregroundColor(hovering ? Color(white: 0.95) : .secondary)
+                .frame(width: 24, height: 20)
+                .background(
+                    RoundedRectangle(cornerRadius: 5)
+                        .fill(hovering ? accent.opacity(0.3) : Color.clear)
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help(help)
+        .accessibilityLabel(help)
     }
 }
 
@@ -390,5 +368,62 @@ private struct PopoverResizeHandles: View {
         settings.popoverWidth = w
         settings.popoverHeight = h
         NotificationCenter.default.post(name: .popoverSizeChanged, object: NSSize(width: w, height: h))
+    }
+}
+
+/// The selected tab's content — the only part of the popover that observes the
+/// per-poll snapshot.
+private struct PopoverTabContent: View {
+    @ObservedObject var aggregator: MonitorAggregator
+    let selectedTab: PopoverTab
+    let popoverVisible: Bool
+
+    var body: some View {
+        ScrollView {
+            // FanControlView and PrivacyTabView use @ObservedObject with singletons.
+            // Destroying/recreating them on every tab switch causes crashes because
+            // the ObservableObject publisher can fire during view teardown.
+            // Solution: keep them alive via ZStack+opacity instead of switch.
+            ZStack {
+                // Lightweight tabs — safe to recreate on every switch
+                switch selectedTab {
+                case .overview:
+                    OverviewTabView(snapshot: aggregator.latestSnapshot)
+                case .cpu:
+                    CPUTabView(snapshot: aggregator.latestSnapshot)
+                case .memory:
+                    MemoryTabView(snapshot: aggregator.latestSnapshot)
+                case .gpu:
+                    GPUTabView(snapshot: aggregator.latestSnapshot)
+                case .power:
+                    PowerTabView(snapshot: aggregator.latestSnapshot)
+                case .network:
+                    NetworkTabView(snapshot: aggregator.latestSnapshot)
+                case .mlx:
+                    MLXTabView(snapshot: aggregator.latestSnapshot)
+                case .bluetooth:
+                    BluetoothTabView(snapshot: aggregator.latestSnapshot)
+                case .weather:
+                    WeatherTabView()
+                case .fanControl:
+                    EmptyView() // handled below
+                case .privacy:
+                    EmptyView() // handled below
+                }
+
+                // Heavy singleton-backed tabs — kept alive to prevent crashes
+                // Live data only while visible — it stays mounted (see above) and would
+                // otherwise re-render every poll behind the current tab
+                FanControlView(fanHistories: selectedTab == .fanControl ? aggregator.latestSnapshot.fanHistories : [])
+                    .opacity(selectedTab == .fanControl ? 1 : 0)
+                    .allowsHitTesting(selectedTab == .fanControl)
+                    .frame(maxHeight: selectedTab == .fanControl ? .infinity : 0)
+
+                PrivacyTabView(isActive: selectedTab == .privacy && popoverVisible)
+                    .opacity(selectedTab == .privacy ? 1 : 0)
+                    .allowsHitTesting(selectedTab == .privacy)
+                    .frame(maxHeight: selectedTab == .privacy ? .infinity : 0)
+            }
+        }
     }
 }

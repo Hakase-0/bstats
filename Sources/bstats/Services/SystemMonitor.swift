@@ -22,7 +22,17 @@ class SystemMonitor {
 
     // MARK: - CPU
 
+    /// Shortest interval a usage rate is measured over. A read sooner than this
+    /// after the previous one returns the previous result and keeps the baseline:
+    /// over a few milliseconds, a single burst (e.g. the popover opening) reads as
+    /// a huge spike.
+    static let minRateWindow: TimeInterval = 0.5
+    private var lastCPURead: (uptime: TimeInterval, info: CPUInfo)?
+
     func readCPU() -> CPUInfo {
+        let now = ProcessInfo.processInfo.systemUptime
+        if let last = lastCPURead, now - last.uptime < Self.minRateWindow { return last.info }
+
         var numCPUs: natural_t = 0
         var cpuLoadInfo: processor_info_array_t?
         var cpuLoadInfoCount: mach_msg_type_number_t = 0
@@ -76,14 +86,11 @@ class SystemMonitor {
         let hadPrevious = previousTicks != nil
         previousTicks = currentTicks
 
-        if !hadPrevious {
-            return CPUInfo(totalUsage: 0, perCore: [])
-        }
-
         let totalTicks = totalUser + totalSystem + totalIdle
         let totalUsage = totalTicks > 0 ? Double(totalUser + totalSystem) / Double(totalTicks) * 100.0 : 0
-
-        return CPUInfo(totalUsage: totalUsage, perCore: perCore)
+        let info = hadPrevious ? CPUInfo(totalUsage: totalUsage, perCore: perCore) : CPUInfo(totalUsage: 0, perCore: [])
+        lastCPURead = (now, info)
+        return info
     }
 
     // MARK: - Memory
@@ -261,84 +268,15 @@ class SystemMonitor {
         return results
     }
 
-    // MARK: - Per-Core CPU Frequency (via IOReport helper)
+    // MARK: - Per-Core CPU Frequency (in-process IOReport)
 
-    private var cpuFreqHelperPath: String?
+    /// Persistent in-process IOReport subscription (created lazily on freqQueue).
+    private var freqSampler: IOReportSampler?
+    private var freqSamplerAttempted = false
     private var cachedCoreFreqGHz: [Double] = []
     private var isFreqPolling = false
     private let freqQueue = DispatchQueue(label: "com.bstats.cpufreq", qos: .utility)
     private var freqRanges: [(min: Double, max: Double)] = []  // per-core (minGHz, maxGHz)
-
-    /// Helper outputs per-core lines: "avgP maxP" (weighted average P-state and max P-state)
-    private static let cpuFreqHelperScript = """
-    import Foundation
-    let lib = dlopen("/usr/lib/libIOReport.dylib", RTLD_LAZY)!
-    func f<T>(_ n: String) -> T { unsafeBitCast(dlsym(lib, n)!, to: T.self) }
-    let copyChannels: (@convention(c) (CFString, CFString?) -> Unmanaged<CFDictionary>?) = f("IOReportCopyChannelsInGroup")
-    let createSub: (@convention(c) (UnsafeMutableRawPointer?, CFMutableDictionary, UnsafeMutablePointer<Unmanaged<CFMutableDictionary>?>?, UInt64, UnsafeMutablePointer<CFDictionary?>?) -> Unmanaged<CFDictionary>?) = f("IOReportCreateSubscription")
-    let createSamples: (@convention(c) (CFDictionary, CFMutableDictionary, UnsafeMutablePointer<CFDictionary?>?) -> Unmanaged<CFDictionary>?) = f("IOReportCreateSamples")
-    let createDelta: (@convention(c) (CFDictionary, CFDictionary, UnsafeMutablePointer<CFDictionary?>?) -> Unmanaged<CFDictionary>?) = f("IOReportCreateSamplesDelta")
-    let stateGetCount: (@convention(c) (NSDictionary) -> Int32) = f("IOReportStateGetCount")
-    let stateGetName: (@convention(c) (NSDictionary, Int32) -> CFString?) = f("IOReportStateGetNameForIndex")
-    let stateGetResidency: (@convention(c) (NSDictionary, Int32) -> Int64) = f("IOReportStateGetResidency")
-    guard let ch = copyChannels("CPU Stats" as CFString, nil)?.takeUnretainedValue() else { exit(0) }
-    guard let m = CFDictionaryCreateMutableCopy(kCFAllocatorDefault, 0, ch) else { exit(0) }
-    var so: Unmanaged<CFMutableDictionary>?
-    guard let sub = createSub(nil, m, &so, 0, nil)?.takeUnretainedValue(), let sb = so?.takeUnretainedValue() else { exit(0) }
-    guard let s1 = createSamples(sub, sb, nil)?.takeUnretainedValue() else { exit(0) }
-    Thread.sleep(forTimeInterval: 0.3)
-    guard let s2 = createSamples(sub, sb, nil)?.takeUnretainedValue() else { exit(0) }
-    guard let d = createDelta(s1, s2, nil)?.takeUnretainedValue() else { exit(0) }
-    guard let chs = (d as NSDictionary)["IOReportChannels"] as? [NSDictionary] else { exit(0) }
-    for c in chs {
-        guard (c["IOReportSubGroupName"] as? String) == "CPU Core Performance States" else { continue }
-        let sc = stateGetCount(c)
-        var maxP = 0
-        var weightedP: Double = 0
-        var activeRes: Int64 = 0
-        for i in 0..<sc {
-            let n = (stateGetName(c, i) as String?) ?? ""
-            let r = stateGetResidency(c, i)
-            guard r > 0 else { continue }
-            if let pRange = n.range(of: "P", options: .backwards), let pLevel = Int(n[pRange.upperBound...]) {
-                if pLevel > maxP { maxP = pLevel }
-                weightedP += Double(pLevel) * Double(r)
-                activeRes += r
-            }
-        }
-        let avgP = activeRes > 0 ? weightedP / Double(activeRes) : 0
-        print("\\(String(format: "%.2f", avgP)) \\(maxP)")
-    }
-    """
-
-    private var freqHelperCompileAttempted = false
-
-    func compileCPUFreqHelper() {
-        let srcPath = "/tmp/bstats_cpufreq_helper.swift"
-        let binPath = "/tmp/bstats_cpufreq_helper"
-
-        // Skip recompilation if binary already exists
-        if FileManager.default.isExecutableFile(atPath: binPath) {
-            cpuFreqHelperPath = binPath
-            buildFreqRanges()
-            return
-        }
-
-        try? Self.cpuFreqHelperScript.write(toFile: srcPath, atomically: true, encoding: .utf8)
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: "/usr/bin/swiftc")
-        proc.arguments = ["-O", "-o", binPath, srcPath]
-        proc.standardOutput = FileHandle.nullDevice
-        proc.standardError = FileHandle.nullDevice
-        do {
-            try proc.run()
-            proc.waitUntilExit()
-            if proc.terminationStatus == 0 { cpuFreqHelperPath = binPath }
-        } catch {}
-
-        // Build per-core frequency ranges from chip model + cluster info
-        buildFreqRanges()
-    }
 
     /// Determine min/max GHz per core based on chip model and cluster config
     private func buildFreqRanges() {
@@ -390,6 +328,7 @@ class SystemMonitor {
     }
 
     /// Kick off an async frequency sample. Results cached for next read.
+    /// Residencies are averaged over the whole interval since the previous sample.
     func startFrequencySample() {
         guard !isFreqPolling else { return }
         isFreqPolling = true
@@ -397,44 +336,35 @@ class SystemMonitor {
         freqQueue.async { [weak self] in
             defer { DispatchQueue.main.async { self?.isFreqPolling = false } }
             guard let self else { return }
-            // Compile lazily on first use, off the main thread
-            if self.cpuFreqHelperPath == nil && !self.freqHelperCompileAttempted {
-                self.freqHelperCompileAttempted = true
-                self.compileCPUFreqHelper()
+            if !self.freqSamplerAttempted {
+                self.freqSamplerAttempted = true
+                self.freqSampler = IOReportSampler(groups: [("CPU Stats", "CPU Core Performance States")])
+                self.buildFreqRanges()
             }
-            guard let helper = self.cpuFreqHelperPath else { return }
+            guard let sample = self.freqSampler?.sample() else { return }
 
-            let proc = Process()
-            proc.executableURL = URL(fileURLWithPath: helper)
-            let pipe = Pipe()
-            proc.standardOutput = pipe
-            proc.standardError = FileHandle.nullDevice
-
-            do { try proc.run() } catch { return }
-            let data = pipe.fileHandleForReading.readDataToEndOfFile()
-            proc.waitUntilExit()
-
-            guard let output = String(data: data, encoding: .utf8) else { return }
-
-            // Parse "avgP maxP" per line and convert to GHz
+            // Per core: residency-weighted average P-state vs. the highest P-state
+            // seen, mapped onto the chip's frequency range.
             let ranges = self.freqRanges
             var results: [Double] = []
-            for (i, line) in output.split(separator: "\n").enumerated() {
-                let parts = line.split(separator: " ")
-                guard parts.count == 2,
-                      let avgP = Double(parts[0]),
-                      let maxP = Double(parts[1]),
-                      maxP > 0 else {
-                    results.append(0)
-                    continue
+            for channel in sample.channels where channel.subgroup == "CPU Core Performance States" {
+                var maxP = 0
+                var weightedP = 0.0
+                var activeRes: Int64 = 0
+                for state in channel.states where state.residency > 0 {
+                    guard let pRange = state.name.range(of: "P", options: .backwards),
+                          let pLevel = Int(state.name[pRange.upperBound...]) else { continue }
+                    maxP = max(maxP, pLevel)
+                    weightedP += Double(pLevel) * Double(state.residency)
+                    activeRes += state.residency
                 }
-                let ratio = avgP / maxP
+                guard maxP > 0, activeRes > 0 else { results.append(0); continue }
+                let ratio = (weightedP / Double(activeRes)) / Double(maxP)
+                let i = results.count
                 if i < ranges.count {
-                    let ghz = ranges[i].min + (ranges[i].max - ranges[i].min) * ratio
-                    results.append(ghz)
+                    results.append(ranges[i].min + (ranges[i].max - ranges[i].min) * ratio)
                 } else {
-                    // Fallback: assume 0.6–4.0 GHz range
-                    results.append(0.6 + 3.4 * ratio)
+                    results.append(0.6 + 3.4 * ratio)  // fallback: assume 0.6–4.0 GHz
                 }
             }
 

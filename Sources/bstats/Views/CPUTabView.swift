@@ -93,15 +93,26 @@ struct CPUTabView: View {
                         .font(.callout.bold())
                         .foregroundColor(cluster.clusterType == "P" ? settings.theme.accent : settings.effectiveSecondary)
 
-                    let columns = Array(repeating: GridItem(.flexible(), spacing: 6), count: min(cluster.cores.count, 6))
-                    LazyVGrid(columns: columns, spacing: 6) {
-                        ForEach(cluster.cores, id: \.index) { core in
-                            CoreCell(
-                                index: core.index,
-                                usage: core.usage,
-                                freqGHz: core.freqPct,
-                                clusterType: cluster.clusterType
-                            )
+                    // Plain Grid, not LazyVGrid: a lazy grid re-places its cells on
+                    // every scroll frame
+                    let perRow = min(cluster.cores.count, 6)
+                    Grid(horizontalSpacing: 6, verticalSpacing: 6) {
+                        ForEach(Array(stride(from: 0, to: cluster.cores.count, by: perRow)), id: \.self) { start in
+                            GridRow {
+                                ForEach(0..<perRow, id: \.self) { offset in
+                                    if start + offset < cluster.cores.count {
+                                        let core = cluster.cores[start + offset]
+                                        CoreCell(
+                                            index: core.index,
+                                            usage: core.usage,
+                                            freqGHz: core.freqPct,
+                                            clusterType: cluster.clusterType
+                                        )
+                                    } else {
+                                        Color.clear.frame(height: CoreCell.height)
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -166,29 +177,13 @@ struct CPUTabView: View {
                 }
                 .padding(.horizontal, 4)
 
-                ForEach(snapshot.topCPUProcesses.shown(expanded: showAllProcesses)) { proc in
-                    HStack(spacing: 6) {
-                        ProcessIconView(processName: proc.name, size: 16)
-
-                        Text(proc.name)
-                            .font(.callout)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                        Spacer()
-                        Text("\(proc.threadCount)")
-                            .font(.callout.monospacedDigit())
-                            .foregroundColor(.secondary)
-                            .frame(width: 50, alignment: .trailing)
+                ProcessRows(items: snapshot.topCPUProcesses.shown(expanded: showAllProcesses)) { proc in
+                    ProcessRow(name: proc.name, columns: [
+                        .init(text: "\(proc.threadCount)", width: 50),
                         // Per-process CPU is % of one core, so multithreaded apps exceed 100%
-                        Text(proc.cpuUsage.processPercent)
-                            .font(.callout.monospacedDigit())
-                            .foregroundColor(proc.cpuUsage > 50 ? settings.theme.danger : proc.cpuUsage > 20 ? settings.theme.warning : .secondary)
-                            .lineLimit(1)
-                            .frame(width: 66, alignment: .trailing)
-                    }
-                    .padding(.horizontal, 4)
-                    // Read-only rows: skip hit testing so scrolling over long lists stays cheap
-                    .allowsHitTesting(false)
+                        .init(text: proc.cpuUsage.processPercent, width: 66,
+                              color: proc.cpuUsage > 50 ? settings.theme.danger : proc.cpuUsage > 20 ? settings.theme.warning : .secondary),
+                    ])
                 }
                 ShowAllButton(expanded: $showAllProcesses, total: snapshot.topCPUProcesses.count,
                               color: settings.theme.accent)
@@ -236,34 +231,40 @@ struct CoreCell: View {
     private var isPerf: Bool { clusterType == "P" }
     private var tint: Color { isPerf ? settings.theme.accent : settings.effectiveSecondary }
 
+    static let height: CGFloat = 51
+
+    // One Canvas instead of ~10 nested views: scrolling re-measures the tab's
+    // content every frame, and that cost scales with the number of views.
     var body: some View {
-        VStack(spacing: 3) {
-            // Core label + usage on one line
-            HStack(spacing: 0) {
-                Text("\(clusterType)\(index)")
-                    .font(.system(size: 11).bold())
-                    .foregroundColor(tint)
-                Spacer()
-                Text(String(format: "%.1f%%", usage))
-                    .font(.system(size: 11).monospacedDigit().bold())
-                    .foregroundColor(usageColor(usage))
-            }
-
+        let label = Text("\(clusterType)\(index)").font(.system(size: 11).bold()).foregroundColor(tint)
+        let value = Text(String(format: "%.1f%%", usage)).font(.system(size: 11).monospacedDigit().bold())
+            .foregroundColor(usageColor(usage))
+        let freq = Text(freqGHz > 0 ? String(format: "%.1f GHz", freqGHz) : "Idle")
+            .font(.system(size: 10).monospacedDigit())
+            .foregroundColor(freqGHz > 0 ? .secondary : .secondary.opacity(0.5))
+        let pct = usage.isFinite ? min(max(usage, 0), 100) : 0
+        let barColor = barColor(usage)
+        Canvas { ctx, size in
+            let w = size.width
+            ctx.fill(Path(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: 6),
+                     with: .color(.secondary.opacity(0.06)))
+            // Label + usage on one line
+            ctx.draw(ctx.resolve(label), at: CGPoint(x: 4, y: 12), anchor: .leading)
+            ctx.draw(ctx.resolve(value), at: CGPoint(x: w - 4, y: 12), anchor: .trailing)
             // Usage bar
-            UsageBar(percent: usage, color: barColor(usage), height: 8)
-
+            let track = CGRect(x: 4, y: 22, width: w - 8, height: 8)
+            ctx.drawLayer { bar in
+                bar.clip(to: Path(roundedRect: track, cornerRadius: 4))
+                bar.fill(Path(track), with: .color(.secondary.opacity(0.15)))
+                bar.fill(Path(CGRect(x: track.minX, y: track.minY, width: track.width * pct / 100, height: track.height)),
+                         with: .color(barColor))
+            }
             // Frequency
-            Text(freqGHz > 0 ? String(format: "%.1f GHz", freqGHz) : "Idle")
-                .font(.system(size: 10).monospacedDigit())
-                .foregroundColor(freqGHz > 0 ? .secondary : .secondary.opacity(0.5))
-                .frame(maxWidth: .infinity, alignment: .center)
+            ctx.draw(ctx.resolve(freq), at: CGPoint(x: w / 2, y: 39), anchor: .center)
         }
-        .padding(.horizontal, 4)
-        .padding(.vertical, 5)
-        .background(
-            RoundedRectangle(cornerRadius: 6)
-                .fill(Color.secondary.opacity(0.06))
-        )
+        .frame(height: Self.height)
+        .accessibilityElement()
+        .accessibilityLabel("\(clusterType)\(index): \(String(format: "%.1f%%", usage)), \(freqGHz > 0 ? String(format: "%.1f GHz", freqGHz) : "idle")")
     }
 
     private func barColor(_ pct: Double) -> Color {

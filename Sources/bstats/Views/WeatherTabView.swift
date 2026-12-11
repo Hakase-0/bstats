@@ -334,22 +334,16 @@ struct WeatherTabView: View {
     }
 
     private func timeString(_ date: Date) -> String {
-        let fmt = DateFormatter()
-        fmt.dateFormat = "h:mm a"
-        return fmt.string(from: date)
+        CachedDateFormatter.string(date, format: "h:mm a")
     }
 
     private func hourString(_ date: Date) -> String {
-        let fmt = DateFormatter()
-        fmt.dateFormat = "ha"
-        return fmt.string(from: date).lowercased()
+        CachedDateFormatter.string(date, format: "ha").lowercased()
     }
 
     private func dayString(_ date: Date) -> String {
         let cal = Calendar.current
         if cal.isDateInToday(date) { return "Today" }
-        let fmt = DateFormatter()
-        fmt.dateFormat = "EEE"
-        return fmt.string(from: date)
+        return CachedDateFormatter.string(date, format: "EEE")
     }
 }
